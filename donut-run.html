@@ -1,0 +1,2355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DONUT RUN</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  body { display: grid; place-items: center; }
+  canvas { display: block; }
+</style>
+</head>
+<body>
+<canvas id="screen" aria-label="DONUT RUN, a keyboard-controlled 3D space game drawn with text symbols"></canvas>
+<script>
+"use strict";
+/* =====================================================================
+   DONUT RUN - a 3D game drawn only with text symbols, after donut.c
+
+   How the 3D illusion works, every frame:
+     1. ROTATE   each shape's corner points               (rotation matrices)
+     2. PROJECT  them onto the screen: divide by distance (far = small)
+     3. FILL     each triangle, one text cell at a time, keeping only the
+                 surface nearest the camera               (the "z-buffer")
+     4. SHADE    each cell: how directly does it face the light?
+                 That brightness picks a symbol from RAMP.
+
+   donut.c plots thousands of separate points. This fills triangles
+   instead, so shapes stay solid when they fly right up to the camera.
+
+   World directions: x = right, y = up, z = forward (away from you).
+   The ship always sits at z = 0 and the world moves towards it.
+
+   This first part holds the shared text screen and the CLASSIC mode.
+   The second <script> further down holds STATION, the free-flight mode.
+   ===================================================================== */
+
+/* ---------- Settings: change these to tune the game ---------- */
+const CFG = {
+  shields: 3,
+  safeTime: 1.5,          // seconds of protection after a hit
+  shipSpeedX: 11, shipSpeedY: 9,
+  limitX: 5.5, limitY: 3.2,
+  shipRadius: 0.5,        // smaller than the ship looks, so near misses are kind
+  startSpeed: 20, topSpeed: 44,
+  startGap: 1.45, endGap: 0.62,   // seconds between waves
+  fireDelay: 0.14, bulletSpeed: 90,
+  bulletForgiveness: 0.4, // extra reach for bullets
+  donutR: 2.5, donutr: 0.75,      // ring radius, tube radius
+  spawnZ: 90,
+  points: { shoot: 100, thread: 500, spareCrystal: 50 },
+};
+
+const RAMP = ".,-~:;=!*#$@";     // dark -> bright, exactly as in donut.c
+
+const WHITE = 0, GREEN = 1, PINK = 2, DOUGH = 3, YELLOW = 4, RED = 5, CYAN = 6, GREY = 7, ORANGE = 8,
+  PURPLE = 9, BLUE = 10, LIME = 11, BROWN = 12, TEAL = 13, STEEL = 14;
+const PALETTE = [[236,236,236],[93,255,143],[255,122,200],[226,170,98],[255,225,77],[255,90,77],[92,225,255],[138,147,168],[255,154,61],
+  [196,140,255],[96,150,255],[196,240,80],[190,118,62],[70,205,185],[128,140,165]];
+const SHADES = 6;                // brightness steps for each colour
+
+/* =====================================================================
+   THE TEXT SCREEN: a grid of cells, each holding a symbol, a colour,
+   a brightness and a depth.
+   ===================================================================== */
+const canvas = document.getElementById("screen");
+/* The graphics card draws the whole text grid in one go. If it is not
+   available, ctx (plain 2D drawing) does the same job more slowly. */
+const gl = canvas.getContext("webgl", { alpha: false, antialias: false });
+const ctx = gl ? null : canvas.getContext("2d", { alpha: false });
+const CELL_SHAPE = 0.55;         // a symbol is about half as wide as it is tall
+
+let cols, rows, cellW, cellH, zoom;
+let cellChar, cellColor, cellShade, cellDepth;
+let atlas;                       // every symbol pre-drawn in every colour
+let mono = false;
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(320, innerWidth) * dpr, h = Math.max(240, innerHeight) * dpr;
+  cellH = Math.max(6, Math.floor(Math.min(h / 54, w / 112 / CELL_SHAPE)));
+  cellW = Math.max(3, Math.round(cellH * CELL_SHAPE));
+  cols = Math.floor(w / cellW);
+  rows = Math.floor(h / cellH);
+  canvas.width = cols * cellW;
+  canvas.height = rows * cellH;
+  canvas.style.width = canvas.width / dpr + "px";
+  canvas.style.height = canvas.height / dpr + "px";
+  zoom = 0.95 * Math.min(rows, cols * CELL_SHAPE * 0.68);
+  const n = cols * rows;
+  cellChar = new Uint8Array(n);
+  cellColor = new Uint8Array(n);
+  cellShade = new Uint8Array(n);
+  cellDepth = new Float32Array(n);
+  buildAtlas();
+}
+
+/* ---------- Drawing the grid with the graphics card ---------- */
+let cellData, cellBytes;         // one number per cell: red, green, blue, symbol
+const INK = new Uint32Array(PALETTE.length * SHADES);
+PALETTE.forEach((rgb, c) => { for (let s = 0; s < SHADES; s++) { const k = 0.34 + 0.66 * s / (SHADES - 1); INK[c * SHADES + s] = Math.round(rgb[0] * k) | Math.round(rgb[1] * k) << 8 | Math.round(rgb[2] * k) << 16; } });
+let glSpots;
+function startGL() {
+  const shader = (type, code) => { const s = gl.createShader(type); gl.shaderSource(s, code); gl.compileShader(s); return s; };
+  const program = gl.createProgram();
+  gl.attachShader(program, shader(gl.VERTEX_SHADER, "attribute vec2 p; void main() { gl_Position = vec4(p, 0.0, 1.0); }"));
+  gl.attachShader(program, shader(gl.FRAGMENT_SHADER, `
+    precision highp float;
+    uniform sampler2D cells, glyphs;
+    uniform vec2 grid, size;                       // cells on screen, pixels per cell
+    void main() {
+      vec2 px = vec2(gl_FragCoord.x, grid.y * size.y - gl_FragCoord.y);
+      vec2 cell = floor(px / size), inside = px - cell * size;
+      vec4 c = texture2D(cells, (cell + 0.5) / grid);
+      float symbol = floor(c.a * 255.0 + 0.5) - 32.0;
+      float lit = symbol < 0.5 ? 0.0 : texture2D(glyphs, vec2((symbol * size.x + inside.x) / (95.0 * size.x), inside.y / size.y)).r;
+      gl_FragColor = vec4(c.rgb * lit, 1.0);
+    }`));
+  gl.linkProgram(program); gl.useProgram(program);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const p = gl.getAttribLocation(program, "p");
+  gl.enableVertexAttribArray(p); gl.vertexAttribPointer(p, 2, gl.FLOAT, false, 0, 0);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  for (const unit of [1, 0]) {
+    gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, gl.createTexture());
+    for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+    for (const k of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(gl.TEXTURE_2D, k, gl.CLAMP_TO_EDGE);
+  }
+  glSpots = Object.fromEntries(["cells", "glyphs", "grid", "size"].map(n => [n, gl.getUniformLocation(program, n)]));
+  gl.uniform1i(glSpots.cells, 0); gl.uniform1i(glSpots.glyphs, 1);
+}
+if (gl) {
+  startGL();
+  canvas.addEventListener("webglcontextlost", e => e.preventDefault());
+  canvas.addEventListener("webglcontextrestored", () => { startGL(); resize(); });
+}
+function sizeGL() {
+  cellData = new Uint32Array(cols * rows); cellBytes = new Uint8Array(cellData.buffer);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniform2f(glSpots.grid, cols, rows); gl.uniform2f(glSpots.size, cellW, cellH);
+  const sheet = document.createElement("canvas");
+  sheet.width = 95 * cellW; sheet.height = cellH;
+  const a = sheet.getContext("2d");
+  a.fillStyle = "#000"; a.fillRect(0, 0, sheet.width, sheet.height);
+  a.fillStyle = "#fff"; a.font = FONT_AT(cellH); a.textAlign = "center"; a.textBaseline = "middle";
+  for (let i = 1; i < 95; i++) { a.save(); a.beginPath(); a.rect(i * cellW, 0, cellW, cellH); a.clip(); a.fillText(String.fromCharCode(32 + i), (i + 0.5) * cellW, cellH * 0.54); a.restore(); }
+  gl.activeTexture(gl.TEXTURE1); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet); gl.activeTexture(gl.TEXTURE0);
+}
+function presentGL() {
+  for (let i = 0; i < cellData.length; i++) cellData[i] = INK[(mono ? WHITE : cellColor[i]) * SHADES + cellShade[i]] | cellChar[i] << 24;
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, cols, rows, 0, gl.RGBA, gl.UNSIGNED_BYTE, cellBytes);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+/* ---------- The same job without the graphics card ---------- */
+const FONT_AT = h => `bold ${h}px Consolas, Menlo, "DejaVu Sans Mono", "Courier New", monospace`;
+function buildAtlas() {
+  if (gl) { sizeGL(); return; }
+  atlas = document.createElement("canvas");
+  atlas.width = 95 * cellW;
+  atlas.height = PALETTE.length * SHADES * cellH;
+  const a = atlas.getContext("2d");
+  a.font = FONT_AT(cellH);
+  a.textAlign = "center";
+  a.textBaseline = "middle";
+  PALETTE.forEach((rgb, c) => {
+    for (let s = 0; s < SHADES; s++) {
+      const k = 0.34 + 0.66 * s / (SHADES - 1);
+      a.fillStyle = `rgb(${rgb.map(v => Math.round(v * k)).join()})`;
+      const y = (c * SHADES + s) * cellH;
+      for (let i = 1; i < 95; i++) {
+        a.save();
+        a.beginPath(); a.rect(i * cellW, y, cellW, cellH); a.clip();
+        a.fillText(String.fromCharCode(32 + i), (i + 0.5) * cellW, y + cellH * 0.54);
+        a.restore();
+      }
+    }
+  });
+}
+
+function clearScreen() {
+  cellChar.fill(0);
+  cellDepth.fill(0);             // we store 1/distance, so 0 = infinitely far
+}
+
+function present() {
+  if (gl) { presentGL(); return; }
+  ctx.fillStyle = "#000";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  for (let y = 0, i = 0; y < rows; y++) {
+    for (let x = 0; x < cols; x++, i++) {
+      const ch = cellChar[i];
+      if (ch <= 32) continue;
+      const row = (mono ? WHITE : cellColor[i]) * SHADES + cellShade[i];
+      ctx.drawImage(atlas, (ch - 32) * cellW, row * cellH, cellW, cellH, x * cellW, y * cellH, cellW, cellH);
+    }
+  }
+}
+
+/* Flat text, drawn over the 3D scene. */
+function text(x, y, str, color = WHITE, shade = SHADES - 1) {
+  x = Math.round(x); y = Math.round(y);
+  if (y < 0 || y >= rows) return;
+  for (let k = 0; k < str.length; k++) {
+    const cx = x + k;
+    if (cx < 0 || cx >= cols) continue;
+    const i = y * cols + cx;
+    cellChar[i] = str.charCodeAt(k);
+    cellColor[i] = color;
+    cellShade[i] = shade;
+  }
+}
+const centered = (y, str, color, shade) => text((cols - str.length) / 2, y, str, color, shade);
+
+function clearBox(x, y, w, h) {
+  for (let r = 0; r < h; r++) text(x, y + r, " ".repeat(w));
+}
+
+/* Big letters, 5x5 dots each, built from symbols. */
+const FONT = {
+  D: ["####.","#...#","#...#","#...#","####."], O: [".###.","#...#","#...#","#...#",".###."],
+  N: ["#...#","##..#","#.#.#","#..##","#...#"], U: ["#...#","#...#","#...#","#...#",".###."],
+  T: ["#####","..#..","..#..","..#..","..#.."], R: ["####.","#...#","####.","#..#.","#...#"],
+  G: [".####","#....","#..##","#...#",".####"], A: [".###.","#...#","#####","#...#","#...#"],
+  M: ["#...#","##.##","#.#.#","#...#","#...#"], E: ["#####","#....","####.","#....","#####"],
+  V: ["#...#","#...#","#...#",".#.#.","..#.."], P: ["####.","#...#","####.","#....","#...."],
+  S: [".####","#....",".###.","....#","####."], C: [".####","#....","#....","#....",".####"],
+  I: ["#####","..#..","..#..","..#..","#####"], Y: ["#...#",".#.#.","..#..","..#..","..#.."], " ": [".....",".....",".....",".....","....."],
+};
+function bigText(y, word, color, glyph) {
+  const width = word.length * 12 - 2;
+  const x0 = Math.floor((cols - width) / 2);
+  clearBox(x0 - 2, y - 1, width + 4, 7);
+  [...word].forEach((letter, n) => (FONT[letter] || FONT[" "]).forEach((line, r) =>
+    [...line].forEach((dot, c) => { if (dot === "#") text(x0 + n * 12 + c * 2, y + r, glyph + glyph, color); })));
+}
+
+/* =====================================================================
+   THE 3D ENGINE
+   ===================================================================== */
+const cam = { x: 0, y: 1.5, z: -6, shakeX: 0, shakeY: 0 };
+const LIGHT = normalize([-0.45, 0.65, -0.62]);   // above, left, behind the camera
+
+function normalize(v) { const l = Math.hypot(...v) || 1; return v.map(c => c / l); }
+
+/* A rotation is a 3x3 matrix stored as 9 numbers, row by row. */
+function mul(a, b) {
+  const m = new Array(9);
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++)
+    m[r * 3 + c] = a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c];
+  return m;
+}
+const rotX = t => { const c = Math.cos(t), s = Math.sin(t); return [1,0,0, 0,c,-s, 0,s,c]; };
+const rotY = t => { const c = Math.cos(t), s = Math.sin(t); return [c,0,s, 0,1,0, -s,0,c]; };
+const rotZ = t => { const c = Math.cos(t), s = Math.sin(t); return [c,-s,0, s,c,0, 0,0,1]; };
+/* World offset -> the shape's own unrotated space (used for collisions). */
+const unrotate = (m, x, y, z) => [m[0]*x + m[3]*y + m[6]*z, m[1]*x + m[4]*y + m[7]*z, m[2]*x + m[5]*y + m[8]*z];
+
+/* 3D point -> text cell. Dividing by distance is what creates depth. */
+function project(x, y, z) {
+  const d = z - cam.z;
+  if (d < 0.6) return null;
+  const k = zoom / d;
+  return [cols / 2 + (x - cam.x + cam.shakeX) * k / CELL_SHAPE, rows / 2 - (y - cam.y + cam.shakeY) * k, 1 / d];
+}
+
+/* A single symbol floating in 3D: stars, bullets, sparks. */
+function plot(x, y, z, ch, color, shade) {
+  const p = project(x, y, z);
+  if (!p) return;
+  const cx = Math.floor(p[0]), cy = Math.floor(p[1]);
+  if (cx < 0 || cy < 0 || cx >= cols || cy >= rows) return;
+  const i = cy * cols + cx;
+  if (p[2] <= cellDepth[i]) return;
+  cellDepth[i] = p[2];
+  cellChar[i] = ch.charCodeAt(0);
+  cellColor[i] = color;
+  cellShade[i] = Math.max(0, Math.min(SHADES - 1, shade));
+}
+
+/* Draw a mesh. `fade` 0..1 dissolves it, for things passing the camera. */
+const pts = [];
+function drawMesh(mesh, px, py, pz, m, scale = 1, fade = 0) {
+  const { v, n, f } = mesh;
+  const fog = Math.max(0.25, 1 - Math.max(0, pz) / 120);
+  const count = v.length / 3;
+  for (let i = 0; i < count; i++) {
+    const x = v[i*3] * scale, y = v[i*3+1] * scale, z = v[i*3+2] * scale;
+    const wx = m[0]*x + m[1]*y + m[2]*z + px;
+    const wy = m[3]*x + m[4]*y + m[5]*z + py;
+    const wz = m[6]*x + m[7]*y + m[8]*z + pz;
+    const p = pts[i] || (pts[i] = { ok: false, sx: 0, sy: 0, iz: 0, x: 0, y: 0, z: 0, lum: 0 });
+    p.x = wx; p.y = wy; p.z = wz;
+    const s = project(wx, wy, wz);
+    p.ok = !!s;
+    if (s) { p.sx = s[0]; p.sy = s[1]; p.iz = s[2]; }
+    if (n) {                      // round shapes: light each point, blend between
+      const a = n[i*3], b = n[i*3+1], c = n[i*3+2];
+      p.lum = (m[0]*a + m[1]*b + m[2]*c) * LIGHT[0] + (m[3]*a + m[4]*b + m[5]*c) * LIGHT[1] + (m[6]*a + m[7]*b + m[8]*c) * LIGHT[2];
+    }
+  }
+  for (const [ia, ib, ic, color] of f) {
+    const a = pts[ia], b = pts[ib], c = pts[ic];
+    if (!a.ok || !b.ok || !c.ok) continue;
+    let la = a.lum, lb = b.lum, lc = c.lum;
+    if (!n) {                     // flat shapes: one brightness per face
+      const ux = b.x - a.x, uy = b.y - a.y, uz = b.z - a.z, vx = c.x - a.x, vy = c.y - a.y, vz = c.z - a.z;
+      let nx = uy*vz - uz*vy, ny = uz*vx - ux*vz, nz = ux*vy - uy*vx;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      const facing = nx * (cam.x - a.x) + ny * (cam.y - a.y) + nz * (cam.z - a.z) < 0 ? -1 : 1;
+      la = lb = lc = facing * (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / len;
+    }
+    fillTriangle(a, b, c, la, lb, lc, color, fog, fade);
+  }
+}
+
+function fillTriangle(a, b, c, la, lb, lc, color, fog, fade) {
+  const area = (b.sx - a.sx) * (c.sy - a.sy) - (c.sx - a.sx) * (b.sy - a.sy);
+  if (Math.abs(area) < 1e-6) return;
+  const x0 = Math.max(0, Math.floor(Math.min(a.sx, b.sx, c.sx))), x1 = Math.min(cols - 1, Math.ceil(Math.max(a.sx, b.sx, c.sx)));
+  const y0 = Math.max(0, Math.floor(Math.min(a.sy, b.sy, c.sy))), y1 = Math.min(rows - 1, Math.ceil(Math.max(a.sy, b.sy, c.sy)));
+  for (let y = y0; y <= y1; y++) {
+    for (let x = x0; x <= x1; x++) {
+      const qx = x + 0.5, qy = y + 0.5;
+      const wb = ((qx - a.sx) * (c.sy - a.sy) - (c.sx - a.sx) * (qy - a.sy)) / area;
+      const wc = ((b.sx - a.sx) * (qy - a.sy) - (qx - a.sx) * (b.sy - a.sy)) / area;
+      const wa = 1 - wb - wc;
+      if (wa < 0 || wb < 0 || wc < 0) continue;         // outside the triangle
+      const depth = wa * a.iz + wb * b.iz + wc * c.iz;
+      const i = y * cols + x;
+      if (depth <= cellDepth[i]) continue;              // something nearer is here
+      if (fade > 0 && ((x * 7 + y * 13) % 16) / 16 < fade) continue;
+      cellDepth[i] = depth;
+      const lum = Math.min(1, (0.16 + 0.84 * Math.max(0, wa * la + wb * lb + wc * lc)) * fog);
+      cellChar[i] = RAMP.charCodeAt(Math.min(RAMP.length - 1, Math.floor(lum * RAMP.length)));
+      cellColor[i] = color;
+      cellShade[i] = Math.min(SHADES - 1, 1 + Math.floor(lum * SHADES));
+    }
+  }
+}
+
+/* ---------- Shapes ---------- */
+function makeDonut(R, r, around = 40, tube = 16, icing = PINK) {
+  const v = [], n = [], f = [];
+  for (let i = 0; i < around; i++) for (let j = 0; j < tube; j++) {
+    const A = i / around * Math.PI * 2, B = j / tube * Math.PI * 2;
+    const cb = Math.cos(B), sb = Math.sin(B);
+    v.push((R + r * cb) * Math.cos(A), (R + r * cb) * Math.sin(A), r * sb);
+    n.push(cb * Math.cos(A), cb * Math.sin(A), sb);
+  }
+  const sprinkles = [YELLOW, CYAN, WHITE];
+  for (let i = 0; i < around; i++) for (let j = 0; j < tube; j++) {
+    const i2 = (i + 1) % around, j2 = (j + 1) % tube;
+    const a = i*tube + j, b = i2*tube + j, c = i2*tube + j2, d = i*tube + j2;
+    const iced = Math.sin((j + 0.5) / tube * Math.PI * 2) < 0.1 + 0.18 * Math.sin(i * 0.95);
+    let color = iced ? icing : DOUGH;
+    if (iced && (i * 5 + j * 11) % 13 === 0) color = sprinkles[(i + j) % 3];
+    f.push([a, b, c, color], [a, c, d, color]);
+  }
+  return { v, n, f };
+}
+function makeCube() {
+  const v = [];
+  for (const z of [-1, 1]) for (const y of [-1, 1]) for (const x of [-1, 1]) v.push(x, y, z);
+  const quads = [[0,1,3,2],[4,5,7,6],[0,1,5,4],[2,3,7,6],[0,2,6,4],[1,3,7,5]];
+  return { v, n: null, f: quads.flatMap(([a,b,c,d]) => [[a,b,c,RED],[a,c,d,RED]]) };
+}
+function makeCrystal() {
+  const v = [0,1.35,0, 0,-1.35,0, 0.8,0,0, 0,0,0.8, -0.8,0,0, 0,0,-0.8], f = [];
+  for (let i = 0; i < 4; i++) { const a = 2 + i, b = 2 + (i + 1) % 4; f.push([0,a,b,CYAN],[1,a,b,CYAN]); }
+  return { v, n: null, f };
+}
+function makeShip() {
+  const v = [
+    0, 0, 1.6,            // 0 nose
+    0, 0.38, -0.6,        // 1 cabin top
+    -0.3, -0.1, -0.8,     // 2 tail left
+    0.3, -0.1, -0.8,      // 3 tail right
+    -1.55, -0.22, -0.95,  // 4 wing tip left
+    1.55, -0.22, -0.95,   // 5 wing tip right
+    -0.2, 0, 0.7,         // 6 wing root left
+    0.2, 0, 0.7,          // 7 wing root right
+    -1.3, 0.5, -1.15,     // 8 fin left
+    1.3, 0.5, -1.15,      // 9 fin right
+    -1.1, -0.18, -0.4, 1.1, -0.18, -0.4,  // 10, 11 fin fronts
+  ];
+  const f = [
+    [0,1,2,GREEN],[0,1,3,GREEN],[0,2,3,GREEN],[1,2,3,GREY],
+    [6,4,2,GREEN],[7,5,3,GREEN],[4,8,10,WHITE],[5,9,11,WHITE],
+  ];
+  return { v, n: null, f };
+}
+const DONUT = makeDonut(CFG.donutR, CFG.donutr);
+const CUBE = makeCube(), CRYSTAL = makeCrystal(), SHIP = makeShip();
+
+/* =====================================================================
+   SOUND: every effect is generated, there are no audio files
+   ===================================================================== */
+let audio = null, master = null, muted = false;
+function wakeAudio() {
+  try {
+    if (!audio) {
+      audio = new (window.AudioContext || window.webkitAudioContext)();
+      master = audio.createGain();
+      master.gain.value = muted ? 0 : 0.22;
+      master.connect(audio.destination);
+    }
+    if (audio.state === "suspended") audio.resume();
+  } catch { audio = null; }       // no sound available: the game still works
+}
+function tone(from, to, length, type = "square", volume = 0.5, delay = 0) {
+  if (!audio) return;
+  const t = audio.currentTime + delay, o = audio.createOscillator(), g = audio.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(from, t);
+  o.frequency.exponentialRampToValueAtTime(Math.max(20, to), t + length);
+  g.gain.setValueAtTime(volume, t);
+  g.gain.exponentialRampToValueAtTime(0.001, t + length);
+  o.connect(g).connect(master);
+  o.start(t); o.stop(t + length);
+}
+function noise(length, volume = 0.6) {
+  if (!audio) return;
+  const size = Math.floor(audio.sampleRate * length), buf = audio.createBuffer(1, size, audio.sampleRate), d = buf.getChannelData(0);
+  let hold = 0;
+  for (let i = 0; i < size; i++) { if (i % 9 === 0) hold = Math.random() * 2 - 1; d[i] = hold * (1 - i / size) ** 2; }
+  const s = audio.createBufferSource(), g = audio.createGain();
+  s.buffer = buf; g.gain.value = volume;
+  s.connect(g).connect(master); s.start();
+}
+const SFX = {
+  shoot:   () => tone(900, 240, 0.08, "square", 0.18),
+  clank:   () => tone(300, 180, 0.05, "triangle", 0.4),
+  boom:    () => { noise(0.28, 0.6); tone(220, 50, 0.25, "square", 0.3); },
+  hurt:    () => { noise(0.45, 0.9); tone(160, 35, 0.5, "sawtooth", 0.6); },
+  crystal: () => { tone(660, 660, 0.08, "triangle", 0.7); tone(990, 990, 0.16, "triangle", 0.7, 0.08); },
+  thread:  () => [523, 659, 784, 1047].forEach((f, i) => tone(f, f, 0.12, "square", 0.35, i * 0.06)),
+  start:   () => [262, 392, 523].forEach((f, i) => tone(f, f, 0.1, "square", 0.35, i * 0.08)),
+  over:    () => [392, 330, 262, 165].forEach((f, i) => tone(f, f * 0.97, 0.24, "square", 0.4, 0.25 + i * 0.2)),
+};
+
+/* =====================================================================
+   THE GAME
+   ===================================================================== */
+const rand = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+let best = 0;
+try { best = Number(localStorage.getItem("donut-run-best")) || 0; } catch {}
+function saveBest() { try { localStorage.setItem("donut-run-best", String(best)); } catch {} }
+
+let mode = "title";              // title | play | pause | over
+let clock = 0;
+let ship, things, bullets, sparks, popups, score, shields, elapsed, nextWave, sinceCrystal, fireWait, safe, shake, aimZ, newBest, wavesSent;
+
+const stars = Array.from({ length: 170 }, () => ({ x: rand(-45, 45), y: rand(-28, 28), z: rand(-4, 100) }));
+
+function newGame() {
+  ship = { x: 0, y: 0, vx: 0, vy: 0 };
+  things = []; bullets = []; sparks = []; popups = [];
+  score = 0; shields = CFG.shields; elapsed = 0;
+  nextWave = 0.4; wavesSent = 0; sinceCrystal = 0;
+  fireWait = 0; safe = 0; shake = 0; aimZ = 40; newBest = false;
+}
+
+/* 0 = gentle, 1 = as hard as it gets. Easy for 25 seconds, then climbs
+   until about two and a half minutes and stays there. */
+function difficulty(t) {
+  if (t < 25) return 0.12 * t / 25;
+  return Math.min(1, 0.12 + 0.88 * (t - 25) / 125);
+}
+const worldSpeed = () => CFG.startSpeed + (CFG.topSpeed - CFG.startSpeed) * difficulty(elapsed);
+
+/* ---------- Creating things ---------- */
+function addDonut(x, y) {
+  things.push({ kind: "donut", x, y, z: CFG.spawnZ, tilt: rand(0.1, 0.55), phase: rand(0, 6.3), phaseSpeed: rand(0.6, 1.5) * (Math.random() < 0.5 ? -1 : 1), spin: 0, spinSpeed: rand(-1.6, 1.6), m: rotX(0), side: 0 });
+}
+function addCube(x, y, size) {
+  things.push({ kind: "cube", x, y, z: CFG.spawnZ, size, ax: rand(0, 6), ay: rand(0, 6), sx: rand(-1.4, 1.4), sy: rand(-1.4, 1.4), m: rotX(0) });
+}
+function addCrystal(x, y) {
+  things.push({ kind: "crystal", x, y, z: CFG.spawnZ, ay: 0, m: rotX(0) });
+}
+
+function sendWave() {
+  const d = difficulty(elapsed);
+  wavesSent++;
+  // Often aim near the player, so sitting still is never safe.
+  const near = Math.random() < 0.5;
+  const px = near ? clamp(ship.x + rand(-1.5, 1.5), -5, 5) : rand(-5, 5);
+  const py = near ? clamp(ship.y + rand(-1, 1), -3, 3) : rand(-3, 3);
+
+  const crystalDue = shields < CFG.shields ? 11 : 24;
+  if (sinceCrystal > crystalDue) { sinceCrystal = 0; addCrystal(px, py); return; }
+  if (wavesSent <= 2 || Math.random() < 0.52) { addDonut(px, clamp(py, -2.3, 2.3)); return; }
+
+  // Cubes: one at first, up to three together later, never overlapping.
+  const count = 1 + (Math.random() < d * 1.1 ? 1 : 0) + (Math.random() < d * 0.6 ? 1 : 0);
+  const placed = [];
+  for (let tries = 0; placed.length < count && tries < 30; tries++) {
+    const x = placed.length ? rand(-5.5, 5.5) : px, y = placed.length ? rand(-3.2, 3.2) : py;
+    if (placed.every(p => Math.hypot(p.x - x, p.y - y) > 4.2)) { placed.push({ x, y }); addCube(x, y, rand(0.95, 1.35)); }
+  }
+}
+
+function burst(x, y, z, colors, count, power) {
+  for (let i = 0; i < count; i++) {
+    const v = normalize([rand(-1, 1), rand(-1, 1), rand(-1, 1)]), s = rand(0.3, 1) * power;
+    sparks.push({ x: x + v[0], y: y + v[1], z: z + v[2] * 0.5, vx: v[0]*s, vy: v[1]*s, vz: v[2]*s, life: rand(0.35, 0.9), color: colors[i % colors.length] });
+  }
+}
+function popup(x, y, z, str, color) { popups.push({ x, y, z, str, color, life: 1.1 }); }
+function addScore(n) {
+  score += n;
+  if (score > best) { best = score; newBest = true; }
+}
+
+/* ---------- Collision maths ----------
+   Move the test point into the shape's own unrotated space, then ask how
+   far it is from the surface. Negative means inside. */
+function distanceToDonut(t, x, y, z) {
+  const [a, b, c] = unrotate(t.m, x - t.x, y - t.y, z - t.z);
+  return Math.hypot(Math.hypot(a, b) - CFG.donutR, c) - CFG.donutr;
+}
+function distanceToCube(t, x, y, z) {
+  const p = unrotate(t.m, x - t.x, y - t.y, z - t.z).map(c => Math.max(0, Math.abs(c) - t.size));
+  return Math.hypot(...p);
+}
+
+function hurt() {
+  shields--; safe = CFG.safeTime; shake = 0.45;
+  SFX.hurt();
+  burst(ship.x, ship.y, 0, [ORANGE, YELLOW, RED], 26, 7);
+  if (shields <= 0) {
+    mode = "over"; bullets = [];
+    burst(ship.x, ship.y, 0, [GREEN, WHITE, ORANGE], 90, 11);
+    SFX.over(); saveBest();
+  }
+}
+
+/* ---------- One small step of time (120 per second) ---------- */
+function step(dt) {
+  const playing = mode === "play";
+  const speed = playing ? worldSpeed() : 9;
+
+  for (const s of stars) {
+    s.z -= speed * dt;
+    if (s.z < -5) { s.z += 105; s.x = rand(-45, 45); s.y = rand(-28, 28); }
+  }
+  if (mode === "title") return;
+
+  if (playing) {
+    elapsed += dt; sinceCrystal += dt;
+    safe = Math.max(0, safe - dt);
+
+    // Steering: ease towards the wanted speed so the ship feels weighty.
+    const wantX = (held.right - held.left) * CFG.shipSpeedX, wantY = (held.up - held.down) * CFG.shipSpeedY;
+    const ease = Math.min(1, 11 * dt);
+    ship.vx += (wantX - ship.vx) * ease;
+    ship.vy += (wantY - ship.vy) * ease;
+    ship.x = clamp(ship.x + ship.vx * dt, -CFG.limitX, CFG.limitX);
+    ship.y = clamp(ship.y + ship.vy * dt, -CFG.limitY, CFG.limitY);
+
+    fireWait -= dt;
+    if (held.fire && fireWait <= 0) {
+      fireWait = CFG.fireDelay;
+      bullets.push({ x: ship.x, y: ship.y, z: 1.6 });
+      SFX.shoot();
+    }
+
+    nextWave -= dt;
+    if (nextWave <= 0) {
+      sendWave();
+      nextWave = (CFG.startGap + (CFG.endGap - CFG.startGap) * difficulty(elapsed)) * rand(0.85, 1.15);
+    }
+  }
+  shake = Math.max(0, shake - dt);
+
+  for (const t of things) {
+    t.z -= speed * dt;
+    if (t.kind === "donut") {
+      t.phase += t.phaseSpeed * dt; t.spin += t.spinSpeed * dt;
+      t.m = mul(mul(rotZ(t.phase), rotX(t.tilt)), rotZ(t.spin - t.phase));
+    } else if (t.kind === "cube") {
+      t.ax += t.sx * dt; t.ay += t.sy * dt;
+      t.m = mul(rotX(t.ax), rotY(t.ay));
+    } else {
+      t.ay += 3 * dt;
+      t.m = mul(rotZ(0.25), rotY(t.ay));
+    }
+    if (mode === "play" && Math.abs(t.z) < 5) touchShip(t);
+  }
+
+  for (const b of bullets) {
+    b.z += CFG.bulletSpeed * dt;
+    for (const t of things) {
+      if (t.gone || b.gone || Math.abs(t.z - b.z) > 4) continue;
+      if (t.kind === "donut" && distanceToDonut(t, b.x, b.y, b.z) < CFG.bulletForgiveness) {
+        b.gone = t.gone = true;
+        addScore(CFG.points.shoot);
+        burst(t.x, t.y, t.z, [PINK, DOUGH, YELLOW], 46, 9);
+        popup(t.x, t.y, t.z, "+" + CFG.points.shoot, YELLOW);
+        SFX.boom();
+      } else if (t.kind === "cube" && distanceToCube(t, b.x, b.y, b.z) < 0.1) {
+        b.gone = true;
+        burst(b.x, b.y, b.z - 1, [WHITE, GREY], 5, 4);
+        SFX.clank();
+      }
+    }
+    if (b.z > CFG.spawnZ) b.gone = true;
+  }
+
+  for (const s of sparks) { s.x += s.vx * dt; s.y += s.vy * dt; s.z += (s.vz - speed * 0.4) * dt; s.life -= dt; }
+  for (const p of popups) { p.y += 1.6 * dt; p.life -= dt; }
+
+  things = things.filter(t => !t.gone && t.z > -5);
+  bullets = bullets.filter(b => !b.gone);
+  sparks = sparks.filter(s => s.life > 0);
+  popups = popups.filter(p => p.life > 0);
+}
+
+function touchShip(t) {
+  if (t.gone || t.threaded) return;
+  if (t.kind === "crystal") {
+    if (Math.hypot(t.x - ship.x, t.y - ship.y, t.z) < 1.7) {
+      t.gone = true;
+      SFX.crystal();
+      burst(t.x, t.y, t.z, [CYAN, WHITE], 18, 6);
+      if (shields < CFG.shields) { shields++; popup(ship.x, ship.y + 1, 0, "SHIELD +1", CYAN); }
+      else { addScore(CFG.points.spareCrystal); popup(ship.x, ship.y + 1, 0, "+" + CFG.points.spareCrystal, CYAN); }
+    }
+    return;
+  }
+  if (t.kind === "cube") {
+    if (safe <= 0 && distanceToCube(t, ship.x, ship.y, 0) < CFG.shipRadius) hurt();
+    return;
+  }
+  // Donut: touching the ring hurts, crossing its flat plane inside the hole scores.
+  if (safe <= 0 && distanceToDonut(t, ship.x, ship.y, 0) < CFG.shipRadius) {
+    t.gone = true;
+    burst(t.x, t.y, t.z, [PINK, DOUGH], 30, 8);
+    hurt();
+    return;
+  }
+  const [a, b, c] = unrotate(t.m, ship.x - t.x, ship.y - t.y, -t.z);
+  const side = Math.sign(c);
+  if (t.side && side && side !== t.side && Math.hypot(a, b) < CFG.donutR - CFG.donutr) {
+    t.threaded = true;
+    addScore(CFG.points.thread);
+    popup(ship.x, ship.y + 1, 0, "THREADED! +" + CFG.points.thread, PINK);
+    burst(ship.x, ship.y, 1, [PINK, YELLOW, CYAN], 24, 7);
+    SFX.thread();
+  }
+  if (side) t.side = side;
+}
+
+/* =====================================================================
+   DRAWING A FRAME
+   ===================================================================== */
+function drawStars() {
+  const streak = mode === "play" ? worldSpeed() * 0.035 : 0;
+  for (const s of stars) {
+    const near = 1 - s.z / 100;
+    const shade = Math.floor(near * 3.5);
+    plot(s.x, s.y, s.z, near > 0.75 ? "*" : near > 0.4 ? "+" : ".", GREY, shade);
+    if (near > 0.45 && streak) for (let k = 1; k <= 3; k++) plot(s.x, s.y, s.z + streak * k, ".", GREY, shade - 1);
+  }
+}
+
+function drawWorld() {
+  drawStars();
+  for (const t of things) {
+    const fade = clamp((-0.7 - t.z) / 1.6, 0, 1);        // dissolve once past the ship
+    if (fade >= 0.85) continue;
+    if (t.kind === "donut") drawMesh(DONUT, t.x, t.y, t.z, t.m, 1, fade);
+    else if (t.kind === "cube") drawMesh(CUBE, t.x, t.y, t.z, t.m, t.size, fade);
+    else drawMesh(CRYSTAL, t.x, t.y, t.z, t.m, 1, fade);
+  }
+  for (const b of bullets) for (let k = 0; k < 3; k++) plot(b.x, b.y, b.z - k * 0.7, k ? "|" : "#", YELLOW, 5 - k);
+  for (const s of sparks) plot(s.x, s.y, s.z, s.life > 0.5 ? "@" : s.life > 0.25 ? "*" : ".", s.color, Math.floor(s.life * 8));
+
+  if (mode !== "over" && !(safe > 0 && Math.floor(clock * 14) % 2)) {
+    const tilt = mul(rotZ(-ship.vx * 0.05), rotX(-ship.vy * 0.035));
+    drawMesh(SHIP, ship.x, ship.y, 0, tilt, 0.78);
+    for (let k = 0; k < 7; k++) {
+      const back = rand(0.9, 1.9);
+      plot(ship.x + rand(-0.16, 0.16), ship.y + rand(-0.05, 0.12), -back, "*#+"[k % 3], back < 1.3 ? YELLOW : ORANGE, 5);
+    }
+  }
+}
+
+/* The crosshair sits at the distance of the next object ahead of you, so
+   it marks exactly where the ship and its bullets will meet that object. */
+function drawCrosshair(dt) {
+  let target = null;
+  for (const t of things) {
+    const reach = t.kind === "donut" ? 3.9 : t.kind === "cube" ? t.size * 1.7 + 1.2 : 2.2;
+    if (t.z < 2 || t.threaded || Math.hypot(t.x - ship.x, t.y - ship.y) > reach) continue;
+    if (!target || t.z < target.z) target = t;
+  }
+  aimZ += ((target ? target.z : 40) - aimZ) * Math.min(1, 14 * dt);
+  const p = project(ship.x, ship.y, Math.max(3, aimZ));
+  if (!p) return;
+  let color = WHITE;
+  if (target) {
+    const off = Math.hypot(target.x - ship.x, target.y - ship.y);
+    if (target.kind === "donut") color = off < CFG.donutR - CFG.donutr - CFG.shipRadius ? GREEN : off < CFG.donutR + CFG.donutr + 0.5 ? YELLOW : WHITE;
+    else if (target.kind === "cube") color = off < target.size * 1.5 + CFG.shipRadius ? RED : WHITE;
+    else color = off < 1.7 ? CYAN : WHITE;
+  }
+  const x = Math.floor(p[0]), y = Math.floor(p[1]);
+  text(x, y, "+", color); text(x - 3, y, "[", color); text(x + 3, y, "]", color);
+}
+
+function drawHud() {
+  text(2, 1, "SCORE " + String(score).padStart(6, "0"), WHITE);
+  text(2, 2, "BEST  " + String(best).padStart(6, "0"), GREY, 4);
+  const w = 8 + CFG.shields * 3;
+  text(cols - w - 2, 1, "SHIELDS ", WHITE);
+  for (let i = 0; i < CFG.shields; i++) text(cols - 2 - (CFG.shields - i) * 3, 1, i < shields ? "[#]" : "[ ]", i < shields ? (shields === 1 ? RED : GREEN) : GREY);
+  const speed = "SPEED " + Math.round(worldSpeed() * 10);
+  text(cols - speed.length - 2, 2, speed, GREY, 4);
+  if (muted) text(cols - 11, rows - 2, "SOUND OFF", GREY, 4);
+  for (const p of popups) {
+    const s = project(p.x, p.y, Math.max(-2, p.z));
+    if (s) text(s[0] - p.str.length / 2, s[1], p.str, p.color, clamp(Math.floor(p.life * 8), 1, 5));
+  }
+}
+
+function panel(y, lines) {
+  const width = Math.max(...lines.map(l => l[0].length)) + 6, x = Math.floor((cols - width) / 2);
+  clearBox(x, y - 1, width, lines.length + 2);
+  lines.forEach(([str, color, shade], i) => centered(y + i, str, color, shade));
+}
+
+const CONTROLS = [
+  ["ARROWS / WASD  steer        HOLD SPACE  shoot", WHITE],
+  ["P  pause     M  mute     C  colour / classic", GREY, 4],
+];
+
+function drawTitle() {
+  drawStars();
+  cam.x = 0; cam.y = 0;
+  drawMesh(DONUT, 0, 0.15, 1.6, mul(rotX(clock * 0.8), mul(rotZ(clock * 0.45), rotY(clock * 0.35))), 0.66);
+  bigText(3, "DONUT RUN", PINK, "@");
+  const items = menuItems(), pick = items[menuPick] || items[0];
+  const y = rows - 13;
+  panel(y, [
+    [pick.about, YELLOW],
+    ["", WHITE],
+    ...items.map((it, i) => [(i === menuPick ? ">>>  " : "     ") + it.label.padEnd(30) + (i === menuPick ? "  <<<" : "     "), i === menuPick ? GREEN : WHITE, i === menuPick ? 5 : 3]),
+    ["", WHITE],
+    ...pick.help,
+    ["", WHITE],
+    ["Click a mode, or use the arrow keys and Enter", GREY, 4],
+  ]);
+  menuTop = y + 2;
+}
+
+/* ---------- The menu: pick a mode with the mouse or the keyboard ---------- */
+let inStation = false;           // true while Station mode is running
+let menuPick = 0, menuTop = 0, eraseAsked = false;
+function menuItems() {
+  const saved = Station.saved();
+  const flight = [["MOUSE  steer       LEFT CLICK  shoot       RIGHT CLICK  laser", WHITE], ["W / S  speed       A / D  roll       SHIFT  boost       TAB  map", WHITE]];
+  const items = [
+    { label: "CLASSIC", about: best ? "QUICK RUNS FOR A HIGH SCORE - BEST " + best : "QUICK RUNS FOR A HIGH SCORE", help: CONTROLS,
+      go() { newGame(); mode = "play"; SFX.start(); } },
+    { label: saved ? "STATION - CONTINUE" : "STATION", about: "BUGS HAVE TAKEN OVER THE STATION. CLEAR THEM OUT.", help: flight,
+      go() { Station.start(false); } },
+  ];
+  if (saved) items.push({ label: eraseAsked ? "CHOOSE AGAIN TO ERASE PROGRESS" : "STATION - START AGAIN", about: "START STATION FROM THE BEGINNING", help: flight,
+    go() { if (!eraseAsked) { eraseAsked = true; return; } eraseAsked = false; Station.start(true); } });
+  return items;
+}
+function moveMenu(to) { const n = menuItems().length; to = (to + n) % n; if (to !== menuPick) { menuPick = to; eraseAsked = false; } }
+function goToMenu() { mode = "title"; inStation = false; eraseAsked = false; menuPick = Math.min(menuPick, menuItems().length - 1); }
+function menuRowAt(e) {
+  const box = canvas.getBoundingClientRect();
+  const row = Math.floor((e.clientY - box.top) / box.height * rows) - menuTop, col = (e.clientX - box.left) / box.width * cols;
+  return row >= 0 && row < menuItems().length && Math.abs(col - cols / 2) < 24 ? row : -1;
+}
+addEventListener("mousemove", e => {
+  if (inStation || mode !== "title") { canvas.style.cursor = "default"; return; }
+  const row = menuRowAt(e);
+  canvas.style.cursor = row >= 0 ? "pointer" : "default";
+  if (row >= 0) moveMenu(row);
+});
+canvas.addEventListener("click", e => {
+  if (inStation || mode !== "title") return;
+  wakeAudio();
+  const row = menuRowAt(e);
+  if (row >= 0) { moveMenu(row); menuItems()[row].go(); }
+});
+function render(dt) {
+  clearScreen();
+  if (mode === "title") { drawTitle(); present(); return; }
+
+  cam.x += (ship.x * 0.7 - cam.x) * Math.min(1, 9 * dt);
+  cam.y += (ship.y * 0.7 + 1.5 - cam.y) * Math.min(1, 9 * dt);
+  cam.shakeX = shake ? rand(-1, 1) * shake * 0.5 : 0;
+  cam.shakeY = shake ? rand(-1, 1) * shake * 0.5 : 0;
+
+  drawWorld();
+  if (mode === "play") drawCrosshair(dt);
+  drawHud();
+
+  if (mode === "play" && elapsed < 7) centered(5, "AIM THE [ + ] AT THE RING TO SHOOT IT, OR THROUGH THE HOLE TO THREAD IT", WHITE, 4);
+  if (mode === "pause") {
+    bigText(Math.floor(rows / 2) - 8, "PAUSED", YELLOW, "#");
+    panel(Math.floor(rows / 2) + 2, [["P  continue        Q  menu", GREEN], ["", WHITE], ...CONTROLS]);
+  }
+  if (mode === "over") {
+    bigText(Math.floor(rows / 2) - 10, "GAME OVER", RED, "#");
+    const mins = Math.floor(elapsed / 60), secs = String(Math.floor(elapsed % 60)).padStart(2, "0");
+    panel(Math.floor(rows / 2), [
+      ["SCORE  " + score, WHITE],
+      [newBest ? "*** NEW BEST! ***" : "BEST  " + best, newBest ? YELLOW : GREY],
+      [`You flew for ${mins}:${secs}`, GREY, 4],
+      ["", WHITE],
+      ["PRESS ENTER TO FLY AGAIN", GREEN],
+      ["Q  menu", GREY, 4],
+    ]);
+  }
+  present();
+}
+
+/* =====================================================================
+   KEYBOARD
+   ===================================================================== */
+const held = { left: 0, right: 0, up: 0, down: 0, fire: 0 };
+const KEYS = {
+  ArrowLeft: "left", KeyA: "left", ArrowRight: "right", KeyD: "right",
+  ArrowUp: "up", KeyW: "up", ArrowDown: "down", KeyS: "down", Space: "fire",
+};
+const keysDown = new Set();       // so holding A and Left together works properly
+function refreshHeld() {
+  for (const k in held) held[k] = 0;
+  for (const code of keysDown) held[KEYS[code]] = 1;
+}
+function pause() { if (mode === "play") { mode = "pause"; keysDown.clear(); refreshHeld(); } }
+
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;        // leave browser shortcuts alone
+  wakeAudio();
+  if (inStation) {
+    if (Station.keyDown(e)) return;
+  } else if (mode === "title" && ["ArrowUp", "ArrowDown", "KeyW", "KeyS"].includes(e.code)) {
+    moveMenu(menuPick + (e.code === "ArrowUp" || e.code === "KeyW" ? -1 : 1)); e.preventDefault(); return;
+  } else if (KEYS[e.code]) { keysDown.add(e.code); refreshHeld(); e.preventDefault(); return; }
+  if (e.repeat) return;
+  if (e.code === "Enter" || e.code === "NumpadEnter") {
+    if (mode === "title") menuItems()[menuPick].go();
+    else if (mode === "over") { newGame(); mode = "play"; SFX.start(); }
+  } else if (e.code === "KeyQ") {
+    if (mode === "pause" || mode === "over") goToMenu();
+  } else if (e.code === "KeyP" && !inStation) {
+    if (mode === "pause") mode = "play"; else pause();
+  } else if (e.code === "KeyM") {
+    muted = !muted;
+    if (master) master.gain.value = muted ? 0 : 0.22;
+  } else if (e.code === "KeyC") mono = !mono;
+});
+addEventListener("keyup", e => { Station.keyUp(e); if (keysDown.delete(e.code)) refreshHeld(); });
+addEventListener("blur", pause);
+document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
+addEventListener("resize", resize);
+
+/* =====================================================================
+   MAIN LOOP: fixed small steps, so it plays the same on any screen
+   ===================================================================== */
+const STEP = 1 / 120;
+let last = performance.now(), owed = 0;
+function frame(now) {
+  const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
+  last = now;
+  if (inStation) { clock += dt; Station.frame(dt); requestAnimationFrame(frame); return; }
+  if (mode !== "pause") {
+    clock += dt; owed += dt;
+    while (owed >= STEP) { step(STEP); owed -= STEP; }
+  }
+  render(dt);
+  requestAnimationFrame(frame);
+}
+</script>
+
+<script>
+"use strict";
+/* =====================================================================
+   STATION MODE - free 3D flight inside a bug-infested space station
+
+   What is new compared with CLASSIC:
+     - The ship has a full ORIENTATION (which way is right, up, forward),
+       so it can turn, dive and roll in any direction.
+     - The CAMERA rotates with it: before projecting, every point is
+       turned into the camera's own point of view.
+     - The WORLD is fixed. Walls are flat polygons. For each text cell we
+       work out exactly where on the wall it lands, which is how the
+       floor grid and the panel lines are drawn.
+
+   World directions here: x = east, y = height, z = north.
+   (The map boards use the usual X-Y for the plan and Z for height.)
+   ===================================================================== */
+const Station = (() => {
+
+/* ---------- Settings ---------- */
+const S = {
+  mouse: 0.0022,             // how far the nose turns per pixel of mouse travel
+  maxTurn: 3.4, keyTurn: 1.7, rollSpeed: 2.6,
+  topSpeed: 28, boostTimes: 2.1, throttleRate: 26,
+  shipRadius: 1.0, shield: 100, shieldUp: 150,
+  boostTime: 3, boostTimeUp: 5.5,          // seconds of boost in a full tank
+  fireGap: 0.16, fireGapUp: 0.1, bulletSpeed: 125,
+  laserTime: 1.2, laserWait: 12,           // seconds the beam lasts, seconds to recharge
+  laserHit: 5, laserPulse: 0.1, laserReach: 110,   // damage per pulse (a bullet does 1)
+  homing: 1.5,               // how strongly bullets bend towards a target
+  donutSize: 1.6, donutReturn: 30,
+};
+
+/* ---------- Small vector helpers: a point is [x, y, z] ---------- */
+const add = (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const times = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]];
+const len = a => Math.sqrt(a[0]*a[0] + a[1]*a[1] + a[2]*a[2]);
+const unit = a => { const l = len(a) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+const gap = (a, b) => len(sub(a, b));
+const column = (m, i) => [m[i], m[3 + i], m[6 + i]];
+const turn = (m, v) => [m[0]*v[0] + m[1]*v[1] + m[2]*v[2], m[3]*v[0] + m[4]*v[1] + m[5]*v[2], m[6]*v[0] + m[7]*v[1] + m[8]*v[2]];
+const toWorld = (p, m, v) => add(p, turn(m, v));
+const randDir = () => unit([rand(-1, 1), rand(-1, 1), rand(-1, 1)]);
+
+/* An orientation matrix whose columns are right, up and forward. */
+function facing(forward, up = [0, 1, 0]) {
+  const f = unit(forward);
+  let r = cross(up, f);
+  if (len(r) < 1e-3) r = cross([0, 0, 1], f);
+  if (len(r) < 1e-3) r = [1, 0, 0];
+  r = unit(r);
+  const u = cross(f, r);
+  return [r[0], u[0], f[0], r[1], u[1], f[1], r[2], u[2], f[2]];
+}
+const tidy = m => facing(column(m, 2), column(m, 1));      // remove rounding drift
+const blend = (a, b, k) => tidy(a.map((v, i) => v + (b[i] - v) * k));
+
+/* =====================================================================
+   THE STATION
+   Rooms are boxes: c = centre, h = half size. Corridors join two rooms
+   and may slope. Everything inside a room is placed relative to its centre.
+   ===================================================================== */
+const ROOMS = {
+  hangar:  { name: "HANGAR",     c: [0, 0, -150],     h: [40, 18, 38], color: STEEL,  lines: YELLOW },
+  hub:     { name: "HUB",        c: [0, 0, 0],        h: [34, 20, 34], color: BLUE,   lines: CYAN },
+  cargo:   { name: "CARGO BAY",  c: [-150, -44, -190], h: [44, 20, 44], color: BROWN, lines: ORANGE },
+  green:   { name: "GREENHOUSE", c: [-150, 48, 0],    h: [42, 24, 42], color: GREEN,  lines: LIME },
+  reactor: { name: "REACTOR",    c: [150, -48, 0],    h: [40, 26, 40], color: TEAL,   lines: CYAN },
+  command: { name: "COMMAND",    c: [0, 48, 165],     h: [50, 30, 50], color: RED,    lines: ORANGE },
+  bend:    { name: "",           c: [150, -22, -150], h: [11, 11, 11], color: STEEL,  lines: GREY },
+};
+for (const key in ROOMS) Object.assign(ROOMS[key], { key, solids: [], polys: [], holes: [], m: 0 });
+const inRoom = (key, x, y, z) => add(ROOMS[key].c, [x, y, z]);
+
+const HALF_W = 8, HALF_H = 7;          // corridor half width and half height
+const CORRIDORS = [
+  ["hangar", "hub",     2, [0, 0, -112],      [0, 0, -34]],
+  ["hub", "command",    2, [0, 6, 34],        [0, 32, 115]],
+  ["hub", "green",      0, [-34, 6, 0],       [-108, 36, 0]],
+  ["hub", "reactor",    0, [34, -6, 0],       [110, -36, 0]],
+  ["green", "cargo",    2, [-150, 36, -42],   [-150, -34, -146]],
+  ["cargo", "hangar",   0, [-106, -34, -160], [-40, -4, -160]],
+  ["reactor", "bend",   2, [150, -42, -40],   [150, -22, -139]],
+  ["bend", "hangar",    0, [139, -22, -150],  [40, 0, -150]],
+].map(([a, b, axis, p, q]) => {
+  const run = Math.abs(q[axis] - p[axis]);
+  ROOMS[a].holes.push({ axis, at: p }); ROOMS[b].holes.push({ axis, at: q });
+  return { a, b, axis, p, q, s0: p[axis], s1: q[axis], side: p[2 - axis], cos: run / Math.hypot(run, q[1] - p[1]), polys: [] };
+});
+const link = (a, b) => CORRIDORS.find(k => k.a === a && k.b === b);
+const doorOf = (k, room) => k.a === room ? k.p : k.q;
+const inwards = (k, room) => { const d = [0, 0, 0]; d[k.axis] = Math.sign(ROOMS[room].c[k.axis] - doorOf(k, room)[k.axis]); return d; };
+
+/* Solid things you can hit. */
+function box(room, x, y, z, hx, hy, hz, look) { ROOMS[room].solids.push({ kind: "box", c: inRoom(room, x, y, z), h: [hx, hy, hz], look }); }
+function pillar(room, x, z, r, y0, y1, look) { ROOMS[room].solids.push({ kind: "pillar", c: inRoom(room, x, (y0 + y1) / 2, z), r, hh: (y1 - y0) / 2, look }); }
+
+const LOOK = {
+  crate:   { color: ORANGE, base: 0.42, su: 2.2, sv: 40, line: BROWN, lum: -0.2 },
+  crate2:  { color: BLUE,   base: 0.42, su: 2.2, sv: 40, line: STEEL, lum: -0.2 },
+  crate3:  { color: GREY,   base: 0.42, su: 2.2, sv: 40, line: STEEL, lum: -0.2 },
+  metal:   { color: STEEL,  base: 0.4,  su: 6, sv: 6, line: WHITE, lum: 0.2 },
+  trunk:   { color: BROWN,  base: 0.42, su: 1000, sv: 5, line: LIME, lum: 0.15 },
+  core:    { color: CYAN,   base: 0.55, su: 1000, sv: 4, line: WHITE, lum: 0.4 },
+  hazard:  { color: YELLOW, base: 0.6,  stripes: BROWN },
+  locked:  { color: RED,    base: 0.65, stripes: STEEL },
+  block:   { color: PURPLE, base: 0.42, su: 3, sv: 3, line: WHITE, lum: 0.2 },
+};
+
+// Hangar: parked shuttles and crates
+box("hangar", -28, -13, 24, 7, 5, 9, LOOK.metal); box("hangar", 28, -13, 24, 7, 5, 9, LOOK.metal);
+box("hangar", 30, -14, -26, 5, 4, 7, LOOK.crate); box("hangar", 0, 16, 5, 40, 2, 2.5, LOOK.metal);
+// Hub: four pillars
+for (const x of [-19, 19]) for (const z of [-19, 19]) pillar("hub", x, z, 2.5, -20, 20, LOOK.metal);
+// Cargo Bay: rows of stacked containers, with lanes between them
+[[30, 10, 20, 30], [20, 30, 10, 20], [10, 20, 20, 10]].forEach((line, r) => line.forEach((high, c) => {
+  for (let n = 0; n < high / 10; n++) box("cargo", -30 + c * 20, -15 + n * 10, -28 + r * 28, 5, 4.9, 9, [LOOK.crate, LOOK.crate2, LOOK.crate3][(r + c * 2 + n) % 3]);
+}));
+// Greenhouse: giant plants (x, z, height)
+const PLANTS = [[-22, -20, 30], [20, -22, 26], [0, 8, 34], [-26, 16, 24], [24, 20, 32], [-15, -33, 20]];
+for (const [x, z, high] of PLANTS) pillar("green", x, z, 2.5, -24, -24 + high, LOOK.trunk);
+// Reactor: the core, plus three rotating arms added below
+pillar("reactor", 0, 0, 7, -26, 26, LOOK.core);
+const ARMS = [[14, 0.7], [0, -0.9], [-14, 0.6]].map(([y, speed], i) => ({ c: inRoom("reactor", 0, y, 0), h: [26, 1.5, 1.8], angle: i, speed }));
+// Command: floating blocks to hide behind
+for (const x of [-20, 20]) for (const z of [-14, 22]) box("command", x, 0, z, 3.5, 6, 3.5, LOOK.block);
+
+/* ---------- Turning it all into flat polygons ---------- */
+function poly(points, normal, U, V, look, origin = [0, 0, 0]) { return { points, n: normal, U, V, look, origin }; }
+const AX = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+
+function boxPolys(c, h, look, angle = 0) {
+  const m = rotY(angle), out = [];
+  for (let a = 0; a < 3; a++) for (const s of [-1, 1]) {
+    const b = (a + 1) % 3, d = (a + 2) % 3;
+    const corner = (i, j) => { const v = [0, 0, 0]; v[a] = s * h[a]; v[b] = i * h[b]; v[d] = j * h[d]; return toWorld(c, m, v); };
+    const U = a === 0 ? AX[2] : AX[0], V = a === 1 ? AX[2] : AX[1];
+    out.push(poly([corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)], turn(m, times(AX[a], s)), turn(m, U), turn(m, V), look, c));
+  }
+  return out;
+}
+function pillarPolys(p) {
+  const out = [], sides = 10, at = (i, y) => [p.c[0] + Math.cos(i / sides * 2 * Math.PI) * p.r, p.c[1] + y, p.c[2] + Math.sin(i / sides * 2 * Math.PI) * p.r];
+  for (let i = 0; i < sides; i++) {
+    const t = (i + 0.5) / sides * 2 * Math.PI, n = [Math.cos(t), 0, Math.sin(t)];
+    out.push(poly([at(i, -p.hh), at(i + 1, -p.hh), at(i + 1, p.hh), at(i, p.hh)], n, [-n[2], 0, n[0]], AX[1], p.look));
+  }
+  for (const s of [-1, 1]) out.push(poly(Array.from({ length: sides }, (_, i) => at(i, s * p.hh)), [0, s, 0], AX[0], AX[2], p.look));
+  return out;
+}
+function roomPolys(room) {
+  const { c, h, color, lines } = room, out = [];
+  const floor = { color, base: 0.17, su: 10, sv: 10, line: lines, lum: 0.24 };
+  const ceiling = { color: GREY, base: 0.05, su: 20, sv: 1000, line: WHITE, lum: 0.36, wide: 0.6 };
+  const wall = { color, base: 0.1, su: 14, sv: 12, line: color, lum: 0.15 }, wall2 = { ...wall, base: 0.17 };
+  for (const s of [-1, 1]) {
+    const y = c[1] + s * h[1];
+    out.push(poly([[c[0]-h[0], y, c[2]-h[2]], [c[0]+h[0], y, c[2]-h[2]], [c[0]+h[0], y, c[2]+h[2]], [c[0]-h[0], y, c[2]+h[2]]], [0, -s, 0], AX[0], AX[2], s < 0 ? floor : ceiling));
+  }
+  for (const a of [0, 2]) for (const s of [-1, 1]) {
+    const b = 2 - a, at = c[a] + s * h[a];
+    const piece = (t0, t1, y0, y1) => {
+      const P = (t, y) => { const v = [0, y, 0]; v[a] = at; v[b] = t; return v; };
+      out.push(poly([P(t0, y0), P(t1, y0), P(t1, y1), P(t0, y1)], times(AX[a], -s), AX[b], AX[1], a ? wall : wall2));
+    };
+    const T0 = c[b] - h[b], T1 = c[b] + h[b], Y0 = c[1] - h[1], Y1 = c[1] + h[1];
+    const hole = room.holes.find(q => q.axis === a && Math.abs(q.at[a] - at) < 0.01);
+    if (!hole) { piece(T0, T1, Y0, Y1); continue; }
+    const t0 = hole.at[b] - HALF_W, t1 = hole.at[b] + HALF_W, y0 = hole.at[1] - HALF_H, y1 = hole.at[1] + HALF_H;
+    piece(T0, t0, Y0, Y1); piece(t1, T1, Y0, Y1); piece(t0, t1, Y0, y0); piece(t0, t1, y1, Y1);
+  }
+  for (const s of room.solids) out.push(...(s.kind === "box" ? boxPolys(s.c, s.h, s.look) : pillarPolys(s)));
+  return out;
+}
+function corridorPolys(k) {
+  const b = 2 - k.axis, out = [], along = unit(sub(k.q, k.p)), up = unit(add([0, 1, 0], along, -along[1]));
+  const P = (end, t, y) => { const v = [...end]; v[b] += t; v[1] += y; return v; };
+  const floor = { color: STEEL, base: 0.17, su: 8, sv: 8, line: CYAN, lum: 0.24 }, roof = { color: GREY, base: 0.05, su: 1000, sv: 16, line: WHITE, lum: 0.4, wide: 0.8 };
+  const wall = { color: STEEL, base: 0.12, su: 8, sv: 7, line: GREY, lum: 0.16 };
+  for (const s of [-1, 1]) {
+    out.push(poly([P(k.p, -HALF_W, s*HALF_H), P(k.p, HALF_W, s*HALF_H), P(k.q, HALF_W, s*HALF_H), P(k.q, -HALF_W, s*HALF_H)], times(up, -s), AX[b], along, s < 0 ? floor : roof));
+    out.push(poly([P(k.p, s*HALF_W, -HALF_H), P(k.p, s*HALF_W, HALF_H), P(k.q, s*HALF_W, HALF_H), P(k.q, s*HALF_W, -HALF_H)], times(AX[b], -s), AX[k.axis], AX[1], wall));
+  }
+  return out;
+}
+for (const key in ROOMS) ROOMS[key].polys = roomPolys(ROOMS[key]);
+for (const k of CORRIDORS) k.polys = corridorPolys(k);
+
+/* Locked doors: solid while `shut` returns true. */
+const DOORS = [
+  [link("hangar", "hub"), "hangar", () => !done.hangar],
+  [link("cargo", "hangar"), "hangar", () => !done.hangar],
+  [link("bend", "hangar"), "hangar", () => !done.hangar],
+  [link("hub", "command"), "hub", () => keyCount() < 3],
+  [link("hub", "command"), "command", () => boss.on && !boss.dead],
+].map(([k, room, shut]) => {
+  const c = doorOf(k, room), h = k.axis ? [HALF_W, HALF_H, 0.8] : [0.8, HALF_H, HALF_W];
+  return { k, room, shut, c, h, polys: boxPolys(c, h, LOOK.locked) };
+});
+const isShut = k => DOORS.some(d => d.k === k && d.shut());
+
+/* =====================================================================
+   DISTANCE TO THE NEAREST SURFACE
+   One function answers "how much free space is around this point?".
+   Zero or less means inside a wall. Collisions, the camera, line of
+   sight, the bugs and the radar all use it.
+   ===================================================================== */
+function boxDistance(px, py, pz, h) {
+  const x = Math.abs(px) - h[0], y = Math.abs(py) - h[1], z = Math.abs(pz) - h[2];
+  const X = x > 0 ? x : 0, Y = y > 0 ? y : 0, Z = z > 0 ? z : 0;
+  return Math.sqrt(X*X + Y*Y + Z*Z) + Math.min(0, Math.max(x, y, z));
+}
+const roomList = Object.values(ROOMS);
+function space(p) {
+  const x = p[0], y = p[1], z = p[2];
+  let d = -1e9;
+  for (const r of roomList) {
+    r.m = Math.min(r.h[0] - Math.abs(x - r.c[0]), r.h[1] - Math.abs(y - r.c[1]), r.h[2] - Math.abs(z - r.c[2]));
+    if (r.m > d) d = r.m;
+  }
+  for (const k of CORRIDORS) {
+    const s = k.axis ? z : x, t = (k.axis ? x : z) - k.side;
+    const f = Math.max(0, Math.min(1, (s - k.s0) / (k.s1 - k.s0))), mid = k.p[1] + (k.q[1] - k.p[1]) * f;
+    const m = Math.min(s - Math.min(k.s0, k.s1) + 3, Math.max(k.s0, k.s1) + 3 - s, HALF_W - Math.abs(t), (HALF_H - Math.abs(y - mid)) * k.cos);
+    if (m > d) d = m;
+  }
+  if (d <= 0) return d;
+  for (const r of roomList) {
+    if (r.m <= 0) continue;
+    for (const s of r.solids) {
+      let q;
+      if (s.kind === "box") q = boxDistance(x - s.c[0], y - s.c[1], z - s.c[2], s.h);
+      else {
+        const a = Math.sqrt((x - s.c[0]) ** 2 + (z - s.c[2]) ** 2) - s.r, b = Math.abs(y - s.c[1]) - s.hh;
+        q = Math.sqrt(Math.max(0, a) ** 2 + Math.max(0, b) ** 2) + Math.min(0, Math.max(a, b));
+      }
+      if (q < d) d = q;
+    }
+    if (r.key === "reactor") for (const a of ARMS) {
+      const dx = x - a.c[0], dz = z - a.c[2], c = Math.cos(a.angle), s = Math.sin(a.angle);
+      d = Math.min(d, boxDistance(c*dx - s*dz, y - a.c[1], s*dx + c*dz, a.h));
+    }
+  }
+  for (const w of DOORS) if (w.shut()) d = Math.min(d, boxDistance(x - w.c[0], y - w.c[1], z - w.c[2], w.h));
+  return d;
+}
+/* Which way leads away from the nearest surface. */
+function awayFromWall(p) {
+  const e = 0.15;
+  return unit([
+    space([p[0]+e, p[1], p[2]]) - space([p[0]-e, p[1], p[2]]),
+    space([p[0], p[1]+e, p[2]]) - space([p[0], p[1]-e, p[2]]),
+    space([p[0], p[1], p[2]+e]) - space([p[0], p[1], p[2]-e])]);
+}
+/* Can a straight line pass from a to b? */
+function canSee(a, b) {
+  const way = sub(b, a), full = len(way), dir = times(way, 1 / (full || 1));
+  for (let t = 0; t < full - 1;) { const d = space(add(a, dir, t)); if (d < 0.25) return false; t += Math.max(0.6, d * 0.95); }
+  return true;
+}
+function whereIs(p) {
+  for (const r of roomList) if (Math.abs(p[0]-r.c[0]) <= r.h[0] && Math.abs(p[1]-r.c[1]) <= r.h[1] && Math.abs(p[2]-r.c[2]) <= r.h[2]) return { room: r.key };
+  let best = null, bestM = -1e9;
+  for (const k of CORRIDORS) {
+    const s = k.axis ? p[2] : p[0], t = (k.axis ? p[0] : p[2]) - k.side, f = clamp((s - k.s0) / (k.s1 - k.s0), 0, 1);
+    const m = Math.min(s - Math.min(k.s0, k.s1), Math.max(k.s0, k.s1) - s, HALF_W - Math.abs(t), HALF_H - Math.abs(p[1] - k.p[1] - (k.q[1] - k.p[1]) * f));
+    if (m > bestM) { bestM = m; best = k; }
+  }
+  return { corridor: best };
+}
+
+/* Shortest way through open doors: returns the corridors to take, or null. */
+function route(from, to) {
+  const seen = { [from]: [] }, queue = [from];
+  while (queue.length) {
+    const room = queue.shift();
+    if (room === to) return seen[room];
+    for (const k of CORRIDORS) {
+      const next = k.a === room ? k.b : k.b === room ? k.a : null;
+      if (!next || seen[next] || isShut(k)) continue;
+      seen[next] = [...seen[room], k]; queue.push(next);
+    }
+  }
+  return null;
+}
+
+/* =====================================================================
+   SHAPES
+   ===================================================================== */
+function makeBlob(rx, ry, rz, paint, around = 14, along = 9) {      // a stretched ball
+  const v = [], n = [], f = [];
+  for (let i = 0; i <= along; i++) for (let j = 0; j < around; j++) {
+    const a = i / along * Math.PI, b = j / around * Math.PI * 2;
+    const x = Math.sin(a) * Math.cos(b), y = Math.sin(a) * Math.sin(b), z = -Math.cos(a);
+    v.push(x * rx, y * ry, z * rz);
+    n.push(...unit([x / rx, y / ry, z / rz]));
+  }
+  for (let i = 0; i < along; i++) for (let j = 0; j < around; j++) {
+    const j2 = (j + 1) % around, a = i*around + j, b = i*around + j2, c = a + around, d = b + around;
+    const color = typeof paint === "function" ? paint(i, j, along, around) : paint;
+    f.push([a, b, d, color], [a, d, c, color]);
+  }
+  return { v, n, f };
+}
+function makeFan(points, color) {                                    // a flat sheet
+  const f = [];
+  for (let i = 1; i < points.length - 1; i++) f.push([0, i, i + 1, color]);
+  return { v: points.flat(), n: null, f };
+}
+const SHAPES = {
+  wasp: makeBlob(0.75, 0.75, 1.7, i => i % 3 === 1 ? BROWN : YELLOW), waspHead: makeBlob(0.6, 0.55, 0.55, ORANGE, 8, 5),
+  waspWing: s => makeFan([[0, 0.5, 0.6], [s * 2.6, 0.9, 0.9], [s * 2.8, 0.9, -0.4], [s * 0.8, 0.5, -0.5]], WHITE),
+  pod: makeBlob(2, 2, 1.7, (i, j) => (i + j) % 4 === 0 ? GREEN : LIME), podMouth: makeBlob(0.9, 0.9, 0.6, RED, 8, 5),
+  beetle: makeBlob(2.8, 1.8, 3.5, (i, j, al, ar) => i > 6 ? GREY : (j === 3 ? WHITE : PURPLE)), beetleHead: makeBlob(1.3, 1, 1.1, GREY, 8, 5),
+  nest: makeBlob(3.2, 3.6, 3.2, (i, j) => (i * 3 + j * 2) % 7 === 0 ? BROWN : DOUGH, 12, 9),
+  baby: makeBlob(0.8, 0.5, 1.3, i => i > 5 ? DOUGH : BROWN, 8, 7),
+  generator: makeBlob(2.4, 3.6, 2.4, (i, j) => j % 3 === 0 ? WHITE : CYAN, 9, 6),
+  abdomen: makeBlob(5, 2.2, 9, i => i % 2 ? BROWN : ORANGE, 16, 12), thorax: makeBlob(4.7, 2.1, 3.6, i => i > 5 ? DOUGH : BROWN, 14, 8),
+  bossHead: makeBlob(2.2, 1.5, 1.9, BROWN, 10, 6), eye: makeBlob(0.7, 0.7, 0.7, RED, 6, 4),
+  plate: makeBlob(2.7, 1, 3.4, STEEL, 12, 8), glow: makeBlob(2.8, 1.5, 4, YELLOW, 12, 8), heart: makeBlob(2, 1.7, 2.2, RED, 12, 8),
+  bossWing: s => makeFan([[s * 1.2, 1.5, 3], [s * 9, 3, 5], [s * 15, 4, 0], [s * 14, 4, -7], [s * 6, 2.5, -7]], DOUGH),
+  frond: (() => {                                                    // a ring of drooping leaves
+    const v = [], f = [];
+    for (let i = 0; i < 7; i++) {
+      const a = i / 7 * Math.PI * 2, P = (t, r, y) => v.push(Math.cos(a + t) * r, y, Math.sin(a + t) * r), b = v.length / 3;
+      P(0, 0.5, 0); P(-0.24, 5.5, 2); P(0, 10, -1.5); P(0.24, 5.5, 2); P(0, 6, 2.8);
+      f.push([b, b+1, b+4, i % 2 ? LIME : GREEN], [b, b+4, b+3, GREEN], [b+1, b+2, b+4, GREEN], [b+4, b+2, b+3, i % 2 ? LIME : GREEN]);
+    }
+    return { v, n: null, f };
+  })(),
+};
+for (const k of ["waspWing", "bossWing"]) SHAPES[k] = [SHAPES[k](-1), SHAPES[k](1)];
+
+/* The five special donuts, plus the plain training ones. */
+const DONUTS = {
+  heal:   { mark: "+", color: GREEN,  text: "SHIELD REPAIRED" },
+  force:  { mark: "#", color: BLUE,   text: "FORCE FIELD - 8 SECONDS" },
+  boost:  { mark: ">", color: YELLOW, text: "FREE BOOST - 6 SECONDS" },
+  triple: { mark: "!", color: RED,    text: "TRIPLE SHOT - 12 SECONDS" },
+  slow:   { mark: "~", color: PURPLE, text: "TIME SLOWED - 6 SECONDS" },
+  train:  { mark: "*", color: WHITE,  text: "" },
+};
+for (const k in DONUTS) DONUTS[k].mesh = makeDonut(CFG.donutR, CFG.donutr, 32, 12, k === "train" ? PINK : DONUTS[k].color);
+
+/* =====================================================================
+   GAME STATE
+   ===================================================================== */
+const SAVE = "donut-run-station";
+let state = "play";              // play | pause | map | dead | win
+let done, gone, boss, player, enemies, donuts, crystals, bullets, shots, bits, power, note, stats, target, picked, lastRoom, entry, clockS, waveWait, deadFor, flashHit, shakeS, trained, radarTick;
+let sensitivity = 1, flipY = false, cockpit = false, bestTime = 0;
+try { const o = JSON.parse(localStorage.getItem(SAVE + "-options")) || {}; sensitivity = o.sensitivity || 1; flipY = !!o.flipY; cockpit = !!o.cockpit; bestTime = o.bestTime || 0; } catch {}
+function saveOptions() { try { localStorage.setItem(SAVE + "-options", JSON.stringify({ sensitivity, flipY, cockpit, bestTime })); } catch {} }
+
+function load() { try { return JSON.parse(localStorage.getItem(SAVE)); } catch { return null; } }
+function save() {
+  try { localStorage.setItem(SAVE, JSON.stringify({ done, gone: [...gone], room: lastRoom, entry, stats, stage: boss.stage })); } catch {}
+}
+const saved = () => { const s = load(); return !!(s && s.done && s.entry); };
+const keyCount = () => ["cargo", "green", "reactor"].filter(k => done[k]).length;
+const maxShield = () => done.cargo ? S.shieldUp : S.shield;
+const maxBoost = () => done.reactor ? S.boostTimeUp : S.boostTime;
+
+const MISSIONS = {
+  hangar:  { task: "FLY THROUGH THE 5 TRAINING DONUTS", total: 5 },
+  cargo:   { task: "FIND THE ENERGY CRYSTALS", total: 4, reward: "KEY + BIGGER SHIELD" },
+  green:   { task: "DESTROY THE WASP NESTS", total: 5, reward: "KEY + FASTER GUN" },
+  reactor: { task: "SHUT DOWN THE GENERATORS", total: 4, reward: "KEY + LONGER BOOST" },
+};
+const TRAINING = [[0, 0, -10, 0], [20, 2, 8, 0.8], [-2, 7, 26, -1.4], [-24, -4, 0, 3.1], [0, 2, -24, 1.6]];
+
+const START = { p: inRoom("hangar", 0, 0, -33), f: [0, 0, 1] };
+function start(fresh) {
+  const old = fresh ? null : load();
+  done = { hangar: false, cargo: false, green: false, reactor: false, ...(old && old.done) };
+  gone = new Set(old ? old.gone : []);
+  stats = { time: 0, deaths: 0, shots: 0, hits: 0, ...(old && old.stats) };
+  lastRoom = old && ROOMS[old.room] ? old.room : "hangar";
+  entry = old && old.entry ? old.entry : START;
+  boss = { on: false, dead: false, stage: old && old.stage || 1 };
+  bullets = []; shots = []; bits = []; note = null; target = null; picked = null; clockS = 0; trained = 0;
+  waveWait = 10; flashHit = 0; shakeS = 0; radarTick = 0;
+  buildThings();
+  spawnPlayer();
+  state = "play"; inStation = true;
+  save();
+  say(done.hangar ? ROOMS[lastRoom].name : "WELCOME ABOARD, PILOT", CYAN);
+  SFX.start();
+  grabMouse();
+}
+
+function buildThings() {
+  enemies = []; crystals = []; donuts = [];
+  const bug = (kind, room, x, y, z, more = {}) => {
+    const e = { kind, room, p: inRoom(room, x, y, z), home: inRoom(room, x, y, z), v: [0, 0, 0], flash: 0, wait: rand(1.5, 3.5), think: 0, aim: [0, 0, 0], seen: false, ...KINDS[kind], ...more };
+    e.m = more.n ? facing(more.n) : facing(randDir());
+    if (!e.id || !gone.has(e.id)) enemies.push(e);
+  };
+  bug("wasp", "hub", -10, 8, 14); bug("wasp", "hub", 12, -6, 18); bug("wasp", "hub", 0, 14, 24);
+  if (!done.cargo) { bug("wasp", "cargo", -20, 12, 10); bug("wasp", "cargo", 20, 14, -20); bug("beetle", "cargo", 0, 14, -30); bug("beetle", "cargo", -20, 8, 14); }
+  if (!done.green) {
+    [[-17, -2, -20], [10, 20, 28], [-38, 6, 2], [19, -8, 20], [5, 2, 8]].forEach((q, i) => bug("nest", "green", ...q, { id: "nest" + i }));
+    bug("wasp", "green", 10, 10, 0); bug("wasp", "green", -10, 14, -10); bug("beetle", "green", 24, 12, -4); bug("beetle", "green", -12, 16, 4);
+  }
+  if (!done.reactor) {
+    [[-28, -20, 28], [28, -20, -28], [28, 20, 28], [-28, 20, -28]].forEach((q, i) => bug("generator", "reactor", ...q, { id: "gen" + i }));
+    bug("pod", "reactor", 38.6, -4, 20, { n: [-1, 0, 0] }); bug("pod", "reactor", -38.6, -6, -22, { n: [1, 0, 0] });
+    bug("pod", "reactor", 10, 24.6, 34, { n: [0, -1, 0] }); bug("pod", "reactor", -20, -24.6, 8, { n: [0, 1, 0] });
+    bug("pod", "reactor", 22, 24.6, -10, { n: [0, -1, 0] }); bug("pod", "reactor", -14, -4, 38.6, { n: [0, 0, -1] });
+    bug("beetle", "reactor", 26, 4, 14); bug("beetle", "reactor", -26, 7, -14); bug("wasp", "reactor", 24, 18, -20); bug("wasp", "reactor", -24, 18, 20);
+  }
+  if (!done.cargo) [[-20, -17, 0], [20, -17, -14], [0, -17, 14], [-39.5, -16, -30]].forEach((q, i) => { if (!gone.has("crystal" + i)) crystals.push({ id: "crystal" + i, p: inRoom("cargo", ...q), spin: i }); });
+
+  const ring = (type, p, yaw, pitch = 0) => donuts.push({ type, p, m: mul(rotY(yaw), rotX(pitch)), spin: rand(0, 6), side: 0, away: 0 });
+  if (!done.hangar) TRAINING.forEach(([x, y, z, yaw]) => ring("train", inRoom("hangar", x, y, z), yaw));
+  ring("heal", inRoom("hub", 0, 0, 0), 0);            ring("boost", inRoom("hub", 0, 13, -18), Math.PI / 2);
+  ring("boost", [0, 0, -73], 0);                      ring("heal", [90, -11, -150], Math.PI / 2, 0);
+  ring("heal", inRoom("cargo", 0, 13, 6), 0);         ring("triple", inRoom("cargo", -20, 0, -14), Math.PI / 2); ring("force", inRoom("cargo", 20, -6, 14), 0);
+  ring("heal", inRoom("green", 10, -8, -10), 0.6);    ring("triple", inRoom("green", -10, 14, 22), 1.2); ring("slow", inRoom("green", 30, 14, -10), 0.4);
+  ring("heal", inRoom("reactor", -31, 0, -4), 0);     ring("force", inRoom("reactor", 32, 2, 0), 0);     ring("slow", inRoom("reactor", 0, -7, 33), Math.PI / 2);
+  ring("heal", inRoom("command", -36, -10, 4), 0);    ring("heal", inRoom("command", 36, 10, 4), 0);
+  ring("triple", inRoom("command", 0, 16, 32), 1.57); ring("force", inRoom("command", 0, -16, 4), 0); ring("slow", inRoom("command", 0, 16, -28), 1.57);
+}
+
+function spawnPlayer() {
+  player = { p: [...entry.p], v: [0, 0, 0], m: facing(entry.f), throttle: 0.45, shield: maxShield(), boost: maxBoost(), yaw: 0, pitch: 0, spin: [0, 0, 0], fire: 0, beam: 0, beamEnd: null, pulse: 0, laser: 0, boosting: false, bump: 0 };
+  power = { force: 2.5, boost: 0, triple: 0, slow: 0 };
+  eye.m = player.m; eye.x = player.p[0]; eye.y = player.p[1]; eye.z = player.p[2]; eye.back = 7;
+  mouseX = mouseY = 0; keys.clear(); firing = false;
+}
+function say(str, color = WHITE, small = "") { note = { str, color, small, life: 3.6 }; }
+
+/* The next thing to do, and where it is. */
+function mission() {
+  if (!done.hangar) return "hangar";
+  const open = ["cargo", "green", "reactor"].filter(k => !done[k]);
+  if (!open.length) return "command";
+  const here = whereIs(player.p).room;
+  if (open.includes(here)) return here;
+  if (open.includes(picked)) return picked;
+  return open.sort((a, b) => (route(lastRoom, a) || []).length - (route(lastRoom, b) || []).length)[0];
+}
+function progress(k) {
+  if (k === "hangar") return trained;
+  if (k === "cargo") return 4 - crystals.length;
+  return MISSIONS[k].total - enemies.filter(e => e.goal === k).length;
+}
+function goalPoint(k) {
+  if (k === "hangar") return donuts.filter(d => d.type === "train")[trained].p;
+  if (k === "command") return boss.on ? boss.p : ROOMS.command.c;
+  const list = k === "cargo" ? crystals : enemies.filter(e => e.goal === k);
+  if (whereIs(player.p).room !== k || !list.length) return ROOMS[k].c;
+  return list.reduce((a, b) => gap(a.p, player.p) < gap(b.p, player.p) ? a : b).p;
+}
+/* Where the arrow points: straight at the goal, or the next doorway on the way. */
+function waypoint() {
+  const k = mission(), here = whereIs(player.p), aim = goalPoint(k);
+  if (here.room === k) return aim;
+  if (here.room) {
+    const way = route(here.room, k);
+    return way && way.length ? add(doorOf(way[0], here.room), inwards(way[0], here.room), -5) : aim;
+  }
+  const c = here.corridor, viaA = route(c.a, k), viaB = route(c.b, k);
+  const end = !viaA || (viaB && viaB.length < viaA.length) ? c.b : c.a;
+  return add(doorOf(c, end), inwards(c, end), 6);
+}
+
+function complete(k) {
+  if (done[k]) return;
+  done[k] = true;
+  player.shield = maxShield(); player.boost = maxBoost();
+  SFX.thread();
+  if (k === "hangar") say("TRAINING COMPLETE - THE DOORS ARE OPEN", GREEN, "PRESS TAB FOR THE STATION MAP");
+  else {
+    say(ROOMS[k].name + " CLEARED!", GREEN, keyCount() === 3 ? "ALL 3 KEYS FOUND - COMMAND IS OPEN" : "YOU GOT: " + MISSIONS[k].reward);
+    for (const e of enemies) if (e.room === k && e.kind === "wasp") hitBug(e, 99);
+    for (let i = enemies.filter(e => e.room === "hub").length; i < 2 + keyCount(); i++) hatch("wasp", "hub", inRoom("hub", i * 7 - 12, 10, i % 2 ? 24 : -24));
+  }
+  save();
+}
+
+/* =====================================================================
+   FLYING
+   ===================================================================== */
+let mouseX = 0, mouseY = 0;      // mouse travel that has not been used up yet
+let stickX = 0, stickY = 0;      // pointer position, used if the mouse cannot be captured
+let firing = false, captured = false, askedAt = 0;
+const keys = new Set();
+const key = (...codes) => codes.some(c => keys.has(c)) ? 1 : 0;
+
+function flyPlayer(dt) {
+  const s = player;
+  // 1. Turn. All turns happen around the ship's own axes, which is what
+  //    makes this a true simulator: after a roll, "up" is your up.
+  const use = Math.min(1, 20 * dt), most = S.maxTurn * dt;
+  let yaw = clamp(mouseX * use * S.mouse * sensitivity, -most, most), pitch = clamp(mouseY * use * S.mouse * sensitivity, -most, most);
+  mouseX *= 1 - use; mouseY *= 1 - use;
+  if (!captured && performance.now() - askedAt > 400) {
+    const soft = v => Math.abs(v) < 0.08 ? 0 : v;
+    yaw += soft(stickX) * 2.2 * dt; pitch += soft(stickY) * 2.2 * dt;
+  }
+  const want = [key("ArrowRight") - key("ArrowLeft"), key("ArrowDown") - key("ArrowUp"), key("KeyD") - key("KeyA")];
+  for (let i = 0; i < 3; i++) s.spin[i] += (want[i] - s.spin[i]) * Math.min(1, 9 * dt);
+  yaw += s.spin[0] * S.keyTurn * dt; pitch += s.spin[1] * S.keyTurn * dt;
+  if (flipY) pitch = -pitch;
+  s.m = tidy(mul(s.m, mul(mul(rotY(yaw), rotX(pitch)), rotZ(-s.spin[2] * S.rollSpeed * dt))));
+  s.lean = (s.lean || 0) + (clamp(yaw / dt * 0.28, -0.6, 0.6) - (s.lean || 0)) * Math.min(1, 7 * dt);
+
+  if (key("KeyR")) {             // level out with the station floor
+    let f = column(s.m, 2);
+    if (column(s.m, 1)[1] < -0.9) s.m = tidy(mul(s.m, rotZ(0.06)));
+    if (Math.abs(f[1]) > 0.97) f = times(column(s.m, 1), -Math.sign(f[1]));
+    s.m = blend(s.m, facing([f[0], f[1] * 0.2, f[2]]), Math.min(1, 4.5 * dt));
+  }
+
+  // 2. Speed
+  s.throttle = clamp(s.throttle + (key("KeyW") - key("KeyS")) * S.throttleRate / S.topSpeed * dt, 0, 1);
+  s.boosting = !!key("ShiftLeft", "ShiftRight") && (s.boost > 0 || power.boost > 0);
+  if (s.boosting && power.boost <= 0) s.boost = Math.max(0, s.boost - dt);
+  else if (!key("ShiftLeft", "ShiftRight")) s.boost = Math.min(maxBoost(), s.boost + dt * 0.12);
+  const speed = s.boosting ? S.topSpeed * S.boostTimes : S.topSpeed * s.throttle;
+  const wish = times(column(s.m, 2), speed), grip = Math.min(1, 3.4 * dt);
+  s.v = add(s.v, sub(wish, s.v), grip);
+
+  // 3. Move in short hops so fast ships cannot skip through walls
+  s.bump = Math.max(0, s.bump - dt);
+  const hops = Math.ceil(len(s.v) * dt / 0.5) || 1;
+  for (let i = 0; i < hops; i++) { s.p = add(s.p, s.v, dt / hops); collide(); }
+}
+
+function collide() {
+  const s = player, d = space(s.p);
+  if (d >= S.shipRadius) return;
+  const n = awayFromWall(s.p), into = -dot(s.v, n);
+  s.p = add(s.p, n, S.shipRadius - d + 0.02);
+  if (into <= 0) return;
+  s.v = add(s.v, n, into * 1.55);                       // bounce
+  if (into > 7 && s.bump <= 0) {
+    s.bump = 0.35;
+    s.throttle *= 0.6;
+    hurtPlayer((into - 5) * 0.8);
+    burst(add(s.p, n, -1), [WHITE, ORANGE], 8, 8);
+  }
+}
+
+function hurtPlayer(amount) {
+  if (state !== "play") return;
+  if (power.force > 0) { SFX.clank(); return; }
+  player.shield -= amount; flashHit = 0.22; shakeS = Math.min(0.5, 0.15 + amount * 0.015);
+  SFX.hurt();
+  if (player.shield <= 0) {
+    player.shield = 0; state = "dead"; deadFor = 0; stats.deaths++;
+    burst(player.p, [GREEN, WHITE, ORANGE, YELLOW], 110, 24);
+    SFX.over(); save();
+  }
+}
+
+/* ---------- Shooting ---------- */
+function pickTarget() {
+  const f = column(player.m, 2);
+  target = null;
+  let best = 0.93;                                        // about 21 degrees either side
+  const consider = (p, v, size, e) => {
+    const way = sub(p, player.p), far = len(way);
+    if (far > 105 || far < 2) return;
+    const straight = dot(way, f) / far;
+    if (straight > best && canSee(player.p, add(p, way, -Math.min(1, size * 1.3 / far)))) { best = straight; target = { p, v, size, e, far }; }
+  };
+  for (const e of enemies) consider(e.p, e.v, e.size, e);
+  if (boss.on && !boss.dead) for (const w of weakSpots()) consider(bossAt(w.at), boss.v, w.r * BIG, boss);
+}
+const leadPoint = t => add(t.p, t.v, gap(t.p, player.p) / S.bulletSpeed);    // aim ahead of moving targets
+
+function shoot() {
+  const f = column(player.m, 2), r = column(player.m, 0);
+  player.fire = done.green ? S.fireGapUp : S.fireGap;
+  for (const spread of power.triple > 0 ? [-0.06, 0, 0.06] : [0]) {
+    const dir = unit(add(f, r, spread));
+    bullets.push({ p: add(player.p, f, 1.6), dir, life: 1.2, target: spread ? null : target && target.e });
+    stats.shots++;
+  }
+  SFX.shoot();
+}
+
+/* The laser: a beam that cuts through every bug in its path and stops at
+   walls. player.beam = firing time left, player.laser = recharge time left. */
+function startLaser() {
+  if (state !== "play" || player.beam > 0) return;
+  if (player.laser > 0) { tone(130, 90, 0.1, "square", 0.25); return; }      // still recharging
+  player.beam = S.laserTime; player.pulse = 0; player.laser = S.laserWait;
+  tone(1400, 260, S.laserTime, "sawtooth", 0.4); tone(90, 70, S.laserTime, "square", 0.35);
+}
+const beamStart = () => add(add(player.p, column(player.m, 2), 1.4), column(player.m, 1), -0.35);
+function moveLaser(dt) {
+  const s = player;
+  if (s.beam <= 0) { s.laser = Math.max(0, s.laser - dt); return; }
+  s.beam = Math.max(0, s.beam - dt); s.pulse -= dt;
+  const from = s.p, f = column(s.m, 2);
+  let reach = 0;
+  while (reach < S.laserReach) { const d = space(add(from, f, reach)); if (d < 0.15) break; reach += Math.max(0.3, d * 0.95); }
+  reach = Math.min(reach, S.laserReach);
+  const hurts = s.pulse <= 0;
+  if (hurts) s.pulse += S.laserPulse;
+  if (boss.on && !boss.dead) for (let t = 1; t < reach; t += 0.8) {
+    if (hitBoss(add(from, f, t), hurts ? S.laserHit : 0)) { reach = t; break; }     // the cockroach is too big to cut through
+  }
+  if (hurts) for (const e of [...enemies]) {
+    const way = sub(e.p, from), t = clamp(dot(way, f), 0, reach);
+    if (len(add(way, f, -t)) < e.size + 0.9) hitBug(e, S.laserHit);
+  }
+  s.beamEnd = add(from, f, reach);
+  if (hurts) burst(add(from, f, reach - 0.5), [PINK, WHITE], 4, 9);
+}
+
+function moveBullets(dt) {
+  for (const b of bullets) {
+    if (b.target && target && target.e === b.target) {   // light aiming help
+      const want = unit(sub(leadPoint(target), b.p));
+      if (dot(want, b.dir) > 0.9) b.dir = unit(add(b.dir, sub(want, b.dir), Math.min(1, S.homing * 2 * dt)));
+    }
+    for (let half = 0; half < 2 && b.life > 0; half++) {
+      b.p = add(b.p, b.dir, S.bulletSpeed * dt / 2);
+      for (const e of enemies) if (gap(e.p, b.p) < e.size + 0.5) { b.life = 0; stats.hits++; hitBug(e, 1); break; }
+      if (b.life > 0 && boss.on && !boss.dead && hitBoss(b.p)) { b.life = 0; stats.hits++; }
+      if (b.life > 0 && space(b.p) < 0.1) { b.life = 0; burst(b.p, [WHITE, GREY], 3, 5); }
+    }
+    b.life -= dt;
+  }
+  bullets = bullets.filter(b => b.life > 0);
+}
+
+function burst(p, colors, count, power) {
+  for (let i = 0; i < count; i++) bits.push({ p: [...p], v: times(randDir(), rand(0.3, 1) * power), life: rand(0.3, 1), color: colors[i % colors.length] });
+}
+
+/* =====================================================================
+   THE BUGS
+   ===================================================================== */
+const KINDS = {
+  wasp:      { hp: 4,  size: 1.7, colors: [YELLOW, BROWN, WHITE], ram: 10 },
+  pod:       { hp: 10, size: 2.1, colors: [LIME, GREEN], ram: 8 },
+  beetle:    { hp: 30, size: 3.3, colors: [PURPLE, GREY], ram: 16 },
+  nest:      { hp: 36, size: 3.5, colors: [DOUGH, BROWN], goal: "green", ram: 0 },
+  generator: { hp: 40, size: 3.2, colors: [CYAN, WHITE], goal: "reactor", ram: 0 },
+  baby:      { hp: 2,  size: 1.3, colors: [BROWN, DOUGH], ram: 9 },
+};
+
+function fireAt(from, speed, damage, color, spread = 0, lead = 0.35) {
+  const aim = add(player.p, player.v, lead * gap(from, player.p) / speed);
+  shots.push({ p: [...from], v: times(unit(add(unit(sub(aim, from)), randDir(), spread)), speed), damage, color, life: 4 });
+  tone(180, 90, 0.12, "sawtooth", 0.16);
+}
+
+function moveBugs(dt) {
+  const here = whereIs(player.p).room;
+  for (const e of enemies) {
+    e.flash = Math.max(0, e.flash - dt);
+    const far = gap(e.p, player.p);
+    if (e.room !== here && far > 70) { e.seen = false; continue; }
+    e.think -= dt;
+    if (e.think <= 0) { e.think = rand(0.25, 0.4); e.seen = state === "play" && far < 85 && canSee(e.p, player.p); if (e.kind !== "nest" && Math.random() < 0.25) e.aim = times(randDir(), rand(13, 22)); }
+
+    if (e.kind === "wasp" || e.kind === "beetle" || e.kind === "baby") {
+      const slow = e.kind === "beetle", quick = slow ? 8 : e.kind === "baby" ? 17 : 18;
+      const goal = !e.seen ? e.home : e.kind === "baby" ? player.p : add(player.p, slow ? times(e.aim, 1.3) : e.aim);
+      const way = sub(goal, e.p), off = len(way);
+      let push = times(way, off > 2 ? quick / off : 0);
+      const room = space(e.p), clear = e.size + 2.5;
+      if (room < clear) push = add(push, awayFromWall(e.p), (clear - room) * 9);
+      e.v = add(e.v, sub(push, e.v), Math.min(1, (slow ? 1.2 : 2.4) * dt));
+      e.p = add(e.p, e.v, dt);
+      const now = space(e.p);
+      if (now < e.size * 0.7) e.p = add(e.p, awayFromWall(e.p), e.size * 0.7 - now);
+      e.m = blend(e.m, facing(e.seen ? sub(player.p, e.p) : len(e.v) > 1 ? e.v : column(e.m, 2)), Math.min(1, 5 * dt));
+    }
+    if (e.seen && e.kind !== "nest" && e.kind !== "generator" && e.kind !== "baby") {
+      e.wait -= dt;
+      const nose = toWorld(e.p, e.m, [0, 0, e.size + 0.6]);
+      if (e.kind === "wasp" && e.wait <= 0) { e.wait = rand(2.2, 3.4); fireAt(nose, 36, 7, ORANGE, 0.06); }
+      if (e.kind === "beetle" && e.wait <= 0) { e.wait = rand(2.8, 3.8); for (let i = 0; i < 5; i++) fireAt(nose, 27, 7, PURPLE, 0.2); }
+      if (e.kind === "pod" && e.wait <= 0) { e.left = (e.left || 3) - 1; e.wait = e.left ? 0.28 : rand(2.6, 3.6); if (!e.left) e.left = 0; fireAt(nose, 25, 6, LIME, 0.06); }
+    }
+    if (e.kind === "nest" && here === "green") {
+      e.wait -= dt;
+      if (e.wait <= 0) { e.wait = rand(9, 13); if (enemies.filter(w => w.kind === "wasp" && w.room === "green").length < 5) hatch("wasp", "green", add(e.p, unit(sub(ROOMS.green.c, e.p)), 5)); }
+    }
+    if (far < e.size + S.shipRadius) {                    // you flew into it
+      const n = unit(sub(player.p, e.p));
+      player.p = add(e.p, n, e.size + S.shipRadius + 0.05);
+      const into = -dot(player.v, n);
+      if (into > 0) player.v = add(player.v, n, into * 1.5);
+      if (e.ram && player.bump <= 0) { player.bump = 0.6; hurtPlayer(e.ram); hitBug(e, 2); }
+    }
+  }
+  enemies = enemies.filter(e => e.hp > 0);
+}
+/* Finishing part of a mission wakes up more bugs. */
+function ambush(room) {
+  const spots = { cargo: [[-20, 15, -14], [20, 15, 14], [0, 14, 30]], green: [[0, 16, -14], [14, 4, 32], [-32, 14, -8]], reactor: [[-30, 14, 14], [30, 12, -14], [0, 18, -30]] }[room];
+  const far = spots.map(q => inRoom(room, ...q)).sort((a, b) => gap(b, player.p) - gap(a, player.p));
+  for (let i = 0; i < 2; i++) if (enemies.filter(e => e.room === room && e.kind === "wasp").length < 6) hatch("wasp", room, far[i]);
+}
+function hatch(kind, room, p) { enemies.push({ kind, room, p: [...p], home: [...p], v: [0, 0, 0], flash: 0, wait: 2, think: 0, aim: [0, 6, 0], seen: false, m: facing(randDir()), ...KINDS[kind] }); }
+
+function hitBug(e, amount) {
+  if (e.hp <= 0) return;
+  e.hp -= amount; e.flash = 0.1; e.seen = true;
+  if (e.hp > 0) { SFX.clank(); return; }
+  burst(e.p, e.colors, e.size > 3 ? 60 : 24, e.size > 3 ? 16 : 11);
+  SFX.boom();
+  if (e.id) gone.add(e.id);
+  if (e.goal) {
+    const left = enemies.filter(o => o.goal === e.goal && o.hp > 0).length;
+    if (!left) complete(e.goal); else { say(left + (e.goal === "green" ? " NESTS LEFT" : " GENERATORS LEFT"), YELLOW, "THE BUGS ARE ANGRY!"); ambush(e.goal); save(); }
+  }
+}
+
+function moveShots(dt) {
+  for (const s of shots) {
+    s.p = add(s.p, s.v, dt); s.life -= dt;
+    if (gap(s.p, player.p) < 1.35) { s.life = 0; hurtPlayer(s.damage); }
+    else if (space(s.p) < 0.2) { s.life = 0; burst(s.p, [s.color], 3, 4); }
+  }
+  shots = shots.filter(s => s.life > 0);
+}
+
+/* =====================================================================
+   THE BOSS: a giant cockroach
+     Stage 1  crawls on walls and ceiling; shoot off its 4 shell plates
+     Stage 2  flies and charges; shoot its glowing back
+     Stage 3  crawls fast and releases babies; hit the exposed heart
+   ===================================================================== */
+const PLATES = [[-2.5, 1.9, -1], [2.5, 1.9, -1], [-2.5, 1.8, -7], [2.5, 1.8, -7]];
+const TOUGH = { plate: 36, glow: 150, heart: 170 };                       // hits needed in each stage (4 plates)
+const BIG = 1.4, bossAt = v => toWorld(boss.p, boss.m, times(v, BIG));    // overall size of the cockroach
+const BODY = [[0, 0, -9, 4], [0, 0, -3, 4.6], [0, 0, 5, 4.4], [0, 0, 9.5, 2.3]];
+
+function beginBoss() {
+  const c = ROOMS.command.c;
+  boss = { on: true, dead: false, stage: boss.stage, p: [c[0], c[1] + ROOMS.command.h[1] - 3.4 * BIG, c[2] + 20], v: [0, 0, 0], n: [0, -1, 0], f: [0, 0, -1], m: facing([0, 0, -1], [0, -1, 0]),
+    plates: Array(4).fill(TOUGH.plate), glow: TOUGH.glow, heart: TOUGH.heart, ...boss.hurt, mode: "crawl", t: 3, spit: 0, legs: 0, flash: 0, wander: 1, flap: 0, deadFor: 0, quiet: 2, hatchIn: 5 };
+  if (boss.stage === 2) boss.mode = "hover";
+  shots = []; enemies = enemies.filter(e => e.kind !== "baby");
+  say("THE COCKROACH", RED, ["", "SHOOT OFF ITS 4 SHELL PLATES", "SHOOT ITS GLOWING BACK", "SHOOT ITS HEART"][boss.stage]);
+  tone(70, 35, 1.4, "sawtooth", 0.8); noise(0.8, 0.5);
+}
+const wingsOpen = () => boss.stage === 2 && boss.mode !== "charge";
+function weakSpots() {
+  if (boss.quiet > 0) return [];
+  if (boss.stage === 1) return PLATES.map((at, i) => ({ at, r: 3, i })).filter(w => boss.plates[w.i] > 0);
+  if (boss.stage === 2) return wingsOpen() ? [{ at: [0, 2.2, -4], r: 3.8 }] : [];
+  return [{ at: [0, 2.4, -1], r: 2.8 }];
+}
+function hitBoss(p, amount = 1) {
+  const l = times(unrotate(boss.m, p[0] - boss.p[0], p[1] - boss.p[1], p[2] - boss.p[2]), 1 / BIG);
+  if (len(l) > 18) return false;
+  for (const w of weakSpots()) if (gap(l, w.at) < w.r + 0.5) {
+    if (!amount) return true;
+    boss.flash = 0.1; SFX.clank();
+    if (boss.stage === 1) {
+      if ((boss.plates[w.i] -= amount) <= 0) { burst(bossAt(w.at), [STEEL, WHITE, ORANGE], 45, 18); SFX.boom(); if (boss.plates.every(h => h <= 0)) nextStage(); }
+    } else if (boss.stage === 2) { if ((boss.glow -= amount) <= 0) nextStage(); }
+    else if ((boss.heart -= amount) <= 0) killBoss();
+    return true;
+  }
+  for (const [x, y, z, r] of BODY) if (gap(l, [x, y, z]) < r) { if (amount) burst(p, [WHITE, BROWN], 3, 6); return true; }
+  return false;
+}
+function nextStage() {
+  boss.stage++; boss.quiet = 1.6; boss.t = 2.5; boss.mode = boss.stage === 2 ? "hover" : "crawl"; shots = [];
+  burst(boss.p, [ORANGE, YELLOW, BROWN], 70, 22);
+  tone(90, 30, 1.2, "sawtooth", 0.9); SFX.boom(); save();
+  if (boss.stage === 2) say("IT OPENS ITS WINGS!", ORANGE, "SHOOT ITS GLOWING BACK - DODGE THE CHARGE");
+  else say("IT'S FURIOUS!", RED, "ITS HEART IS EXPOSED - FINISH IT");
+}
+function killBoss() {
+  boss.dead = true; boss.deadFor = 0; shots = [];
+  for (const e of enemies) if (e.kind === "baby") hitBug(e, 9);
+  say("THE COCKROACH IS DYING!", GREEN);
+}
+
+/* Crawling: distance to the room's walls, rounded at the corners, so the
+   bug can walk smoothly from floor to wall to ceiling. */
+function crawlSurface(p) {
+  const r = ROOMS.command, k = 4;
+  let sum = 0, n = [0, 0, 0];
+  for (let a = 0; a < 3; a++) for (const s of [-1, 1]) {
+    const w = Math.exp(-(r.h[a] - s * (p[a] - r.c[a])) / k);
+    sum += w; n[a] -= s * w;
+  }
+  return { d: -k * Math.log(sum), n: unit(n) };
+}
+
+function moveBoss(dt) {
+  const b = boss, r = ROOMS.command, before = b.p;
+  if (b.dead) {
+    b.deadFor += dt;
+    if (Math.random() < dt * 14) { burst(bossAt([rand(-5, 5), rand(-1, 3), rand(-10, 9)]), [ORANGE, YELLOW, BROWN, RED], 24, 16); SFX.boom(); shakeS = 0.25; }
+    if (b.deadFor > 3.4 && state === "play") win();
+    return;
+  }
+  b.flash = Math.max(0, b.flash - dt); b.quiet = Math.max(0, b.quiet - dt); b.t -= dt; b.spit -= dt; b.flap += dt;
+  const furious = b.stage === 3, toPlayer = sub(player.p, b.p), far = len(toPlayer), mouth = bossAt([0, 0, 12]);
+
+  if (b.stage !== 2) {
+    if (b.t <= 0) {
+      if (b.mode === "crawl") { b.mode = "spit"; b.t = furious ? 1.1 : 1.5; b.spit = 0.35; }
+      else { b.mode = "crawl"; b.t = rand(2.2, 3.4); b.wander = rand(-1.3, 1.3); }
+    }
+    const surf = crawlSurface(b.p);
+    const flat = add(toPlayer, surf.n, -dot(toPlayer, surf.n));
+    let want = unit(flat);
+    if (b.mode === "crawl") want = unit(add(want, cross(surf.n, want), b.wander));     // circle rather than run straight at you
+    b.f = unit(add(b.f, want, dt * (furious ? 2.6 : 1.7)));
+    const pace = b.mode === "spit" ? 0 : furious ? 23 : 14;
+    b.p = add(b.p, b.f, pace * dt); b.legs += pace * dt * 0.4;
+    for (let i = 0; i < 3; i++) { const q = crawlSurface(b.p); b.p = add(b.p, q.n, 3.4 * BIG - q.d); b.n = q.n; }
+    b.f = unit(add(b.f, b.n, -dot(b.f, b.n)));
+    b.m = blend(b.m, facing(b.f, b.n), Math.min(1, 8 * dt));
+    if (b.mode === "spit" && b.spit <= 0 && b.quiet <= 0) {
+      b.spit = furious ? 0.36 : 0.45;
+      for (let i = 0; i < 3; i++) fireAt(mouth, 30, 7, LIME, furious ? 0.2 : 0.16);
+    }
+    if (furious && (b.hatchIn -= dt) <= 0) { b.hatchIn = 6; for (let i = 0; i < 2; i++) if (enemies.filter(e => e.kind === "baby").length < 6) hatch("baby", "command", bossAt([i * 4 - 2, 5, -6])); }
+  } else {
+    if (b.t <= 0) {
+      if (b.mode === "hover") { b.mode = "windup"; b.t = 0.9; tone(120, 500, 0.8, "sawtooth", 0.5); }
+      else if (b.mode === "windup") { b.mode = "charge"; b.t = 2; b.dash = unit(add(toPlayer, player.v, far / 50 * 0.5)); }
+      else if (b.mode === "charge") { b.mode = "stunned"; b.t = 1.5; }
+      else { b.mode = "hover"; b.t = rand(4, 5.5); b.wander = rand(0, 6.3); }
+    }
+    let up = [0, 1, 0], ahead = unit(toPlayer);
+    if (b.mode === "charge") {
+      b.p = add(b.p, b.dash, 48 * dt); ahead = b.dash;
+      if (space(b.p) < 6) { b.mode = "stunned"; b.t = 2.8; shakeS = 0.3; SFX.boom(); burst(b.p, [WHITE, STEEL], 30, 14); b.p = add(b.p, awayFromWall(b.p), 1.5); }
+    } else if (b.mode !== "windup") {
+      if (b.mode === "hover") {
+        const spot = [r.c[0] + Math.cos(b.wander + b.flap * 0.35) * 26, r.c[1] + 8 + Math.sin(b.flap * 1.1) * 7, r.c[2] + Math.sin(b.wander + b.flap * 0.35) * 26];
+        const way = sub(spot, b.p), off = len(way);
+        b.p = add(b.p, way, Math.min(1, 15 * dt / (off || 1)));
+        if (b.spit <= 0 && b.quiet <= 0) { b.spit = 1.25; for (let i = 0; i < 4; i++) fireAt(b.p, 28, 7, LIME, 0.2); }
+      }
+      // It hovers upright with its back to you, so the glow is there to be hit.
+      up = unit(add(unit(toPlayer), [0, 0.45, 0])); ahead = [0, 1, 0];
+    }
+    const room = space(b.p);
+    if (b.mode !== "charge" && room < 10) b.p = add(b.p, awayFromWall(b.p), Math.min(10 - room, 20 * dt));
+    b.m = blend(b.m, facing(ahead, up), Math.min(1, (b.mode === "windup" ? 6 : 4) * dt));
+    b.f = column(b.m, 2);
+  }
+  b.v = times(sub(b.p, before), 1 / dt);
+  const l = times(unrotate(b.m, player.p[0] - b.p[0], player.p[1] - b.p[1], player.p[2] - b.p[2]), 1 / BIG);
+  for (const [x, y, z, size] of BODY) if (gap(l, [x, y, z]) < size + S.shipRadius / BIG) {
+    const n = unit(sub(player.p, bossAt([x, y, z])));
+    player.p = add(player.p, n, 1.2); player.v = add(times(player.v, 0.3), n, 24);
+    if (player.bump <= 0) { player.bump = 0.8; hurtPlayer(b.mode === "charge" ? 26 : 15); }
+    collide();
+    break;
+  }
+}
+
+function win() {
+  state = "win"; keys.clear(); firing = false;
+  if (!bestTime || stats.time < bestTime) { bestTime = stats.time; stats.record = true; }
+  saveOptions();
+  try { localStorage.removeItem(SAVE); } catch {}
+  SFX.thread();
+  if (document.pointerLockElement) document.exitPointerLock();
+}
+
+/* =====================================================================
+   DONUTS AND CRYSTALS
+   ===================================================================== */
+function moveDonuts(dt) {
+  const R = CFG.donutR * S.donutSize, r = CFG.donutr * S.donutSize;
+  const lesson = done.hangar ? null : donuts.filter(d => d.type === "train")[trained];
+  for (const d of donuts) {
+    d.spin += dt * 0.8;
+    if (d.type === "train" && d !== lesson) continue;     // training donuts appear one at a time
+    if (d.away > 0) { d.away -= dt; d.side = 0; continue; }
+    if (gap(d.p, player.p) > 14) { d.side = 0; continue; }
+    const [a, b, c] = unrotate(d.m, player.p[0] - d.p[0], player.p[1] - d.p[1], player.p[2] - d.p[2]);
+    const flat = Math.hypot(a, b), side = Math.sign(c), before = d.side;
+    if (side) d.side = side;
+    if (before && side && before !== side && flat < R - r) {
+      if (d.type === "train") { trained++; SFX.thread(); burst(player.p, [PINK, YELLOW, WHITE], 24, 10); if (trained === 5) complete("hangar"); else say(trained + " OF 5", YELLOW); }
+      else useDonut(d);
+      continue;
+    }
+    const near = Math.hypot(flat - R, c);
+    if (near < r + S.shipRadius) {                        // touching the ring only bumps you
+      const k = (flat - R) / (near || 1) / (flat || 1), n = unit(turn(d.m, [a * k, b * k, c / (near || 1)]));
+      player.p = add(player.p, n, r + S.shipRadius - near);
+      const into = -dot(player.v, n);
+      if (into > 0) { player.v = add(player.v, n, into * 1.2); if (into > 6) SFX.clank(); }
+    }
+  }
+  for (const c of crystals) {
+    c.spin += dt * 2;
+    if (gap(c.p, player.p) < 3.6) {
+      c.got = true; gone.add(c.id); SFX.crystal(); burst(c.p, [CYAN, WHITE], 30, 10);
+      if (crystals.length > 1) { say(crystals.length - 1 + " CRYSTALS LEFT", CYAN, "THE BUGS HEARD THAT!"); ambush("cargo"); }
+    }
+  }
+  if (crystals.some(c => c.got)) { crystals = crystals.filter(c => !c.got); if (!crystals.length) complete("cargo"); else save(); }
+}
+function useDonut(d) {
+  const t = DONUTS[d.type];
+  d.away = S.donutReturn;
+  if (d.type === "heal") player.shield = maxShield();
+  if (d.type === "force") power.force = 8;
+  if (d.type === "boost") { power.boost = 6; player.boost = maxBoost(); }
+  if (d.type === "triple") power.triple = 12;
+  if (d.type === "slow") power.slow = 6;
+  player.boost = Math.min(maxBoost(), player.boost + 1);
+  say(t.text, t.color); SFX.thread(); burst(player.p, [t.color, WHITE], 30, 10);
+}
+
+/* =====================================================================
+   ONE STEP OF TIME (60 per second)
+   ===================================================================== */
+function tick(dt) {
+  if (note && (note.life -= dt) <= 0) note = null;
+  flashHit = Math.max(0, flashHit - dt); shakeS = Math.max(0, shakeS - dt);
+  for (const b of bits) { b.p = add(b.p, b.v, dt); b.v = times(b.v, 1 - 1.4 * dt); b.life -= dt; }
+  bits = bits.filter(b => b.life > 0);
+  if (state === "dead") { deadFor += dt; return; }
+  if (state !== "play") return;
+
+  clockS += dt; stats.time += dt;
+  for (const k in power) power[k] = Math.max(0, power[k] - dt);
+  const bugTime = power.slow > 0 ? dt * 0.35 : dt;
+
+  for (const a of ARMS) a.angle += a.speed * bugTime;
+  flyPlayer(dt);
+  if (Math.round(clockS * 60) % 5 === 0) pickTarget();
+  player.fire -= dt;
+  if ((firing || key("Space")) && player.fire <= 0 && player.beam <= 0) shoot();
+  moveLaser(dt);
+  moveBullets(dt);
+  moveBugs(bugTime);
+  moveShots(bugTime);
+  moveDonuts(dt);
+  if (boss.on) moveBoss(bugTime);
+
+  const here = whereIs(player.p).room;
+  if (here && here !== "bend") {
+    if (here !== lastRoom) enterRoom(here);
+    if (here === "command" && !boss.on && !boss.dead && ROOMS.command.m > 9) beginBoss();
+    if (here === "cargo" && !done.cargo && (waveWait -= dt) <= 0) {
+      waveWait = 11;
+      if (enemies.filter(e => e.kind === "wasp" && e.room === "cargo").length < 4) hatch("wasp", "cargo", inRoom("cargo", rand(-15, 15), 15, rand(-38, 30)));
+    }
+  }
+}
+function enterRoom(room) {
+  const k = CORRIDORS.filter(c => c.a === room || c.b === room).reduce((a, b) => gap(doorOf(a, room), player.p) < gap(doorOf(b, room), player.p) ? a : b);
+  lastRoom = room;
+  entry = { p: add(doorOf(k, room), inwards(k, room), room === "command" ? 6 : 7), f: inwards(k, room) };
+  say(ROOMS[room].name, ROOMS[room].lines, MISSIONS[room] && !done[room] ? MISSIONS[room].task : "");
+  save();
+}
+
+/* =====================================================================
+   DRAWING: the rotating camera
+   ===================================================================== */
+const NEAR = 0.4;
+const eye = { x: 0, y: 0, z: 0, m: [1,0,0, 0,1,0, 0,0,1], back: 7 };
+let lens = 40;                   // how many cells tall something 1 unit big is, 1 unit away
+
+/* World point -> camera's point of view: right, up, distance ahead. */
+function seen(p) {
+  const x = p[0] - eye.x, y = p[1] - eye.y, z = p[2] - eye.z, m = eye.m;
+  return [m[0]*x + m[3]*y + m[6]*z, m[1]*x + m[4]*y + m[7]*z, m[2]*x + m[5]*y + m[8]*z];
+}
+const cellX = q => cols / 2 + q[0] / q[2] * lens / CELL_SHAPE, cellY = q => rows / 2 - q[1] / q[2] * lens;
+
+function placeCamera(dt) {
+  const s = player;
+  lens = 0.74 * Math.min(rows, cols * CELL_SHAPE * 0.7);
+  eye.m = blend(eye.m, s.m, Math.min(1, 13 * dt));
+  if (cockpit) { [eye.x, eye.y, eye.z] = s.p; eye.m = s.m; }
+  else {
+    const f = column(eye.m, 2), u = column(eye.m, 1);
+    const at = back => add(add(s.p, f, -back), u, back * 0.33);
+    let free = 1;                                        // stay on this side of the walls
+    while (free < 7.5 && space(at(free + 0.5)) > 0.7) free += 0.5;
+    eye.back += (free - eye.back) * Math.min(1, (free < eye.back ? 25 : 4) * dt);
+    [eye.x, eye.y, eye.z] = at(Math.min(eye.back, free + 0.3));
+  }
+  if (shakeS > 0) { eye.x += rand(-1, 1) * shakeS * 0.7; eye.y += rand(-1, 1) * shakeS * 0.7; }
+}
+
+const sx = new Float64Array(24), sy = new Float64Array(24);
+function drawPoly(face) {
+  const { points, n, U, V, look, origin } = face, m = eye.m, p0 = points[0];
+  const d = (p0[0] - eye.x) * n[0] + (p0[1] - eye.y) * n[1] + (p0[2] - eye.z) * n[2];
+  if (d > -0.01) return;                                  // we are behind this surface
+  // Move the corners into view and cut off anything behind the camera.
+  let count = 0, prev = seen(points[points.length - 1]), top = 1e9, bottom = -1e9;
+  const put = q => { sx[count] = cellX(q); sy[count] = cellY(q); if (sy[count] < top) top = sy[count]; if (sy[count] > bottom) bottom = sy[count]; count++; };
+  for (const p of points) {
+    const q = seen(p);
+    if ((q[2] >= NEAR) !== (prev[2] >= NEAR)) { const t = (NEAR - prev[2]) / (q[2] - prev[2]); put([prev[0] + (q[0] - prev[0]) * t, prev[1] + (q[1] - prev[1]) * t, NEAR]); }
+    if (q[2] >= NEAR) put(q);
+    prev = q;
+  }
+  if (count < 3) return;
+  const y0 = Math.max(0, Math.ceil(top - 0.5)), y1 = Math.min(rows - 1, Math.ceil(bottom - 0.5) - 1);
+  if (y0 > y1) return;
+  // Everything below is the surface expressed in the camera's directions.
+  const nx = m[0]*n[0] + m[3]*n[1] + m[6]*n[2], ny = m[1]*n[0] + m[4]*n[1] + m[7]*n[2], nz = m[2]*n[0] + m[5]*n[1] + m[8]*n[2];
+  const Ux = m[0]*U[0] + m[3]*U[1] + m[6]*U[2], Uy = m[1]*U[0] + m[4]*U[1] + m[7]*U[2], Uz = m[2]*U[0] + m[5]*U[1] + m[8]*U[2];
+  const Vx = m[0]*V[0] + m[3]*V[1] + m[6]*V[2], Vy = m[1]*V[0] + m[4]*V[1] + m[7]*V[2], Vz = m[2]*V[0] + m[5]*V[1] + m[8]*V[2];
+  const ox = eye.x - origin[0], oy = eye.y - origin[1], oz = eye.z - origin[2];
+  const u0 = U[0]*ox + U[1]*oy + U[2]*oz, v0 = V[0]*ox + V[1]*oy + V[2]*oz;
+  const hx = CELL_SHAPE / lens, hy = 1 / lens, izx = nx * hx / d, izy = -ny * hy / d;
+  const { color, base, su, sv, line, lum: lift, wide = 0, stripes } = look;
+
+  for (let y = y0; y <= y1; y++) {
+    const yc = y + 0.5;
+    let xl = 1e9, xr = -1e9;
+    for (let i = 0, j = count - 1; i < count; j = i++) {
+      if ((sy[i] <= yc) === (sy[j] <= yc)) continue;
+      const x = sx[i] + (yc - sy[i]) / (sy[j] - sy[i]) * (sx[j] - sx[i]);
+      if (x < xl) xl = x; if (x > xr) xr = x;
+    }
+    const x0 = Math.max(0, Math.ceil(xl - 0.5)), x1 = Math.min(cols - 1, Math.ceil(xr - 0.5) - 1);
+    if (x0 > x1) continue;
+    const ry = (rows / 2 - yc) * hy;
+    let rx = (x0 + 0.5 - cols / 2) * hx, iz = (nx * rx + ny * ry + nz) / d;
+    for (let x = x0, i = y * cols + x0; x <= x1; x++, i++, rx += hx, iz += izx) {
+      if (iz <= cellDepth[i]) continue;
+      const z = 1 / iz, Nu = Ux * rx + Uy * ry + Uz, Nv = Vx * rx + Vy * ry + Vz;
+      const u = u0 + z * Nu, v = v0 + z * Nv, light = 0.3 + 0.7 / (1 + z * z * 0.00045);
+      let lum = base, ink = color;
+      if (stripes !== undefined) { if (Math.floor((u + v) / 3) & 1) { ink = stripes; lum *= 0.6; } }
+      else {
+        // Panel lines: one cell thick at any distance, and hidden once too fine to read.
+        const iu = Math.floor(u / su + 0.5), iv = Math.floor(v / sv + 0.5);
+        const au = Math.abs(z * Ux * hx - z*z*izx*Nu), bu = Math.abs(z * Uy * hy + z*z*izy*Nu), tu = Math.max(au, bu);
+        const av = Math.abs(z * Vx * hx - z*z*izx*Nv), bv = Math.abs(z * Vy * hy + z*z*izy*Nv), tv = Math.max(av, bv);
+        const onU = Math.abs(u - iu * su) < Math.max(wide, tu * 0.5) && tu < su * 0.4, onV = Math.abs(v - iv * sv) < Math.max(wide, tv * 0.5) && tv < sv * 0.4;
+        if (onU || onV) { ink = line; lum += lift; }
+        else lum += (((Math.floor(u / su) * 73 + Math.floor(v / sv) * 37) & 7) - 3) * 0.012;
+      }
+      lum *= light;
+      if (lum < 0.02) lum = 0.02;
+      cellDepth[i] = iz;
+      cellChar[i] = RAMP.charCodeAt(Math.min(11, lum * 12 | 0));
+      cellColor[i] = ink;
+      cellShade[i] = Math.min(5, lum * 7.5 | 0);
+    }
+  }
+}
+
+/* Curved shapes: bugs, donuts, the ship. */
+const view = [];
+function drawShape(mesh, p, m, scale = 1, { color = -1, glow = 0, fade = 0 } = {}) {
+  const c = seen(p);
+  if (c[2] < -12 * scale) return;
+  const { v, n, f } = mesh, count = v.length / 3, fog = Math.max(0.35, 1 - Math.max(0, c[2]) / 170), M = mul([eye.m[0], eye.m[3], eye.m[6], eye.m[1], eye.m[4], eye.m[7], eye.m[2], eye.m[5], eye.m[8]], m);
+  for (let i = 0; i < count; i++) {
+    const x = v[i*3] * scale, y = v[i*3+1] * scale, z = v[i*3+2] * scale, q = view[i] || (view[i] = { ok: false, sx: 0, sy: 0, iz: 0, x: 0, y: 0, z: 0, lum: 0 });
+    q.x = M[0]*x + M[1]*y + M[2]*z + c[0]; q.y = M[3]*x + M[4]*y + M[5]*z + c[1]; q.z = M[6]*x + M[7]*y + M[8]*z + c[2];
+    q.ok = q.z > NEAR;
+    if (q.ok) { q.iz = 1 / q.z; q.sx = cols / 2 + q.x * q.iz * lens / CELL_SHAPE; q.sy = rows / 2 - q.y * q.iz * lens; }
+    if (n) { const a = n[i*3], b = n[i*3+1], e = n[i*3+2]; q.lum = (M[0]*a + M[1]*b + M[2]*e) * LIGHT[0] + (M[3]*a + M[4]*b + M[5]*e) * LIGHT[1] + (M[6]*a + M[7]*b + M[8]*e) * LIGHT[2] + glow; }
+  }
+  for (const [ia, ib, ic, ink] of f) {
+    const a = view[ia], b = view[ib], e = view[ic];
+    if (!a.ok || !b.ok || !e.ok) continue;
+    let la = a.lum, lb = b.lum, lc = e.lum;
+    if (!n) {
+      const w = cross([b.x - a.x, b.y - a.y, b.z - a.z], [e.x - a.x, e.y - a.y, e.z - a.z]), side = dot(w, [a.x, a.y, a.z]) > 0 ? -1 : 1;
+      la = lb = lc = side * dot(w, LIGHT) / (len(w) || 1) + glow;
+    }
+    fillTriangle(a, b, e, la, lb, lc, color >= 0 ? color : ink, fog, fade);
+  }
+}
+
+function ink(x, y, iz, ch, color, shade) {
+  if (x < 0 || y < 0 || x >= cols || y >= rows) return;
+  const i = y * cols + x;
+  if (iz <= cellDepth[i]) return;
+  cellDepth[i] = iz; cellChar[i] = ch; cellColor[i] = color; cellShade[i] = shade;
+}
+/* A round blob of one symbol: shots, sparks, the marks around donuts. */
+function dotAt(p, size, ch, color, shade = 5) {
+  const q = seen(p);
+  if (q[2] < NEAR) return;
+  const x = cellX(q), y = cellY(q), iz = 1 / q[2], ry = Math.min(9, size * lens * iz), rx = ry / CELL_SHAPE, code = ch.charCodeAt(0);
+  if (ry < 0.6) { ink(Math.floor(x), Math.floor(y), iz, code, color, shade); return; }
+  for (let j = Math.floor(y - ry); j <= y + ry; j++) for (let i = Math.floor(x - rx); i <= x + rx; i++)
+    if (((i + 0.5 - x) / rx) ** 2 + ((j + 0.5 - y) / ry) ** 2 <= 1) ink(i, j, iz, code, color, shade);
+}
+/* A thick line: legs, feelers, stings. With `solid` it is one bright symbol: the laser. */
+function tube(a, b, thick, color, bright = 0.75, solid = "") {
+  let p = seen(a), q = seen(b);
+  if (p[2] < NEAR && q[2] < NEAR) return;
+  if (p[2] < NEAR) p = add(p, sub(q, p), (NEAR - p[2]) / (q[2] - p[2]));
+  if (q[2] < NEAR) q = add(q, sub(p, q), (NEAR - q[2]) / (p[2] - q[2]));
+  const x0 = cellX(p), y0 = cellY(p), x1 = cellX(q), y1 = cellY(q), steps = Math.min(260, Math.ceil(Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0)))) || 1;
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps, iz = (1 - t) / p[2] + t / q[2], x = x0 + (x1 - x0) * t, y = y0 + (y1 - y0) * t;
+    const ry = Math.min(6, thick * lens * iz), rx = ry / CELL_SHAPE;
+    if (x < -20 || x > cols + 20 || y < -20 || y > rows + 20) continue;
+    if (ry < 0.6) { ink(Math.floor(x), Math.floor(y), iz, solid ? solid.charCodeAt(0) : RAMP.charCodeAt(Math.floor(bright * 11)), color, solid ? 5 : 4); continue; }
+    for (let j = Math.floor(y - ry); j <= y + ry; j++) for (let k = Math.floor(x - rx); k <= x + rx; k++) {
+      const dx = (k + 0.5 - x) / rx, dy = (j + 0.5 - y) / ry, e = dx*dx + dy*dy;
+      if (e <= 1 && solid) ink(k, j, iz, solid.charCodeAt(0), color, 5);
+      else if (e <= 1) { const l = clamp(bright * (1 - 0.35 * e) - dx * 0.15 - dy * -0.1, 0.1, 1); ink(k, j, iz, RAMP.charCodeAt(Math.floor(l * 11.9)), color, Math.min(5, 1 + Math.floor(l * 5))); }
+    }
+  }
+}
+
+function drawStation() {
+  const near = new Set(), look = p => {
+    const w = whereIs(p), rooms = w.room ? [w.room] : [w.corridor.a, w.corridor.b];
+    for (const r of rooms) { near.add(ROOMS[r]); for (const k of CORRIDORS) if (k.a === r || k.b === r) { near.add(k); if (!isShut(k)) { near.add(ROOMS[k.a]); near.add(ROOMS[k.b]); } } }
+  };
+  look(player.p); look([eye.x, eye.y, eye.z]);
+  for (const part of near) for (const f of part.polys) drawPoly(f);
+  for (const d of DOORS) if (near.has(d.k) && d.shut()) for (const f of d.polys) drawPoly(f);
+  if (near.has(ROOMS.reactor)) for (const a of ARMS) for (const f of boxPolys(a.c, a.h, LOOK.hazard, a.angle)) drawPoly(f);
+  if (near.has(ROOMS.green)) PLANTS.forEach(([x, z, high], i) => {
+    drawShape(SHAPES.frond, inRoom("green", x, high - 24, z), rotY(i), 1);
+    drawShape(SHAPES.frond, inRoom("green", x, high * 0.55 - 24, z), rotY(i + 0.5), 0.6);
+  });
+}
+
+function drawDonut(d, lesson) {
+  if (d.away > 0 || (d.type === "train" && d !== lesson)) return;
+  const t = DONUTS[d.type];
+  drawShape(DONUT_MESH(d), d.p, mul(d.m, rotZ(d.spin)), S.donutSize, { glow: 0.12 });
+  const reach = (CFG.donutR + CFG.donutr) * S.donutSize + 1.1, count = 14;   // the circling symbols
+  for (let i = 0; i < count; i++) {
+    const a = i / count * Math.PI * 2 - clock * 0.9;
+    dotAt(toWorld(d.p, d.m, [Math.cos(a) * reach, Math.sin(a) * reach, 0]), 0.42, t.mark, t.color);
+  }
+}
+const DONUT_MESH = d => DONUTS[d.type].mesh;
+
+function drawBug(e) {
+  const hit = e.flash > 0 ? { color: WHITE, glow: 0.6 } : {}, at = (x, y, z) => toWorld(e.p, e.m, [x, y, z]);
+  if (e.kind === "wasp") {
+    drawShape(SHAPES.wasp, e.p, e.m, 1, hit); drawShape(SHAPES.waspHead, at(0, 0.1, 1.8), e.m, 1, hit);
+    const flap = Math.sin(clock * 45) * 0.6;
+    SHAPES.waspWing.forEach((w, i) => drawShape(w, e.p, mul(e.m, rotZ(i ? flap : -flap)), 1, { glow: 0.2, fade: 0.3 }));
+    tube(at(0, 0, -1.6), at(0, -0.3, -2.7), 0.12, RED);
+  } else if (e.kind === "pod") {
+    drawShape(SHAPES.pod, e.p, e.m, 1 + Math.sin(clock * 4) * 0.05, hit); drawShape(SHAPES.podMouth, at(0, 0, 1.5), e.m, e.wait < 0.4 ? 1.4 : 1, { glow: 0.4 });
+  } else if (e.kind === "beetle") {
+    drawShape(SHAPES.beetle, e.p, e.m, 1, hit); drawShape(SHAPES.beetleHead, at(0, -0.2, 3.5), e.m, 1, hit);
+    tube(at(0, 0.3, 4), at(0, 2, 6), 0.3, WHITE);
+    for (const s of [-1, 1]) for (const z of [-1.8, 0, 1.8]) { const w = Math.sin(clock * 7 + z * 2 + s) * 0.4; tube(at(s * 2.4, -0.5, z), at(s * 4, 0.2, z + w), 0.22, PURPLE); tube(at(s * 4, 0.2, z + w), at(s * 4.6, -1.8, z + w * 2), 0.18, PURPLE); }
+  } else if (e.kind === "nest") drawShape(SHAPES.nest, e.p, rotY(1), 1 + Math.sin(clock * 3) * 0.04, hit);
+  else if (e.kind === "generator") {
+    drawShape(SHAPES.generator, e.p, rotY(clock * 1.5), 1, e.flash > 0 ? hit : { glow: 0.25 + Math.sin(clock * 6) * 0.2 });
+    const y = e.p[1] < ROOMS.reactor.c[1] ? -1 : 1;
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.8; tube(add(e.p, [Math.cos(a) * 3, -4, Math.sin(a) * 3]), add(e.p, [Math.cos(a) * 3, 4, Math.sin(a) * 3]), 0.3, GREY); }
+    tube(add(e.p, [0, y * 3, 0]), add(e.p, [0, y * 6, 0]), 1, STEEL);
+  } else if (e.kind === "baby") {
+    drawShape(SHAPES.baby, e.p, e.m, 1, hit);
+    for (const s of [-1, 1]) { for (const z of [-0.7, 0, 0.7]) tube(at(s * 0.6, 0, z), at(s * 1.7, -0.5, z + Math.sin(clock * 20 + z * 3 + s) * 0.4), 0.09, DOUGH); tube(at(s * 0.2, 0.1, 1.2), at(s * 0.9, 0.5, 2.5), 0.06, DOUGH); }
+  }
+}
+
+function drawBoss() {
+  const b = boss, at = (x, y, z) => bossAt([x, y, z]), hit = b.flash > 0;
+  if (b.dead && b.deadFor > 2.8) return;
+  const fade = b.dead ? clamp(b.deadFor / 3, 0, 0.8) : 0, flying = b.stage === 2;
+  drawShape(SHAPES.abdomen, at(0, 0, -4), b.m, BIG, { fade, glow: 0.18 }); drawShape(SHAPES.thorax, at(0, 0.3, 5.5), b.m, BIG, { fade, glow: 0.18 });
+  drawShape(SHAPES.bossHead, at(0, -0.4, 9.3), b.m, BIG, { fade, glow: 0.18 });
+  for (const s of [-1, 1]) {
+    drawShape(SHAPES.eye, at(s * 1.6, 0.3, 10.1), b.m, BIG, { glow: 0.6, fade });
+    const sway = Math.sin(clock * 3 + s) * 1.5;                                       // feelers
+    tube(at(s * 0.8, 0.4, 10.8), at(s * 3.5, 3, 15), 0.24, DOUGH); tube(at(s * 3.5, 3, 15), at(s * 7 + sway, 2 + sway * 0.4, 21), 0.18, DOUGH);
+    for (let i = 0; i < 3; i++) {                                                     // three legs a side
+      const z = [5.5, 0.5, -4.5][i], step = Math.sin(b.legs * 2 + i * 2.1 + (s > 0 ? Math.PI : 0)), reach = [4, -0.5, -5][i], drop = flying ? -4 + Math.sin(clock * 9 + i) : -3.2;
+      const hip = at(s * 3.6, -0.6, z), knee = at(s * 8, 2.4 + Math.max(0, step), z + reach * 0.5 + step), foot = at(s * 11.5, drop + Math.max(0, step), z + reach + step * 2.2);
+      tube(hip, knee, 0.75, BROWN, 0.85); tube(knee, foot, 0.45, ORANGE, 0.75);
+    }
+  }
+  if (b.stage === 1) PLATES.forEach((q, i) => { if (b.plates[i] > 0) drawShape(SHAPES.plate, at(...q), b.m, BIG, hit ? { color: WHITE, glow: 0.5 } : { glow: 0.3 }); });
+  if (flying) {
+    const open = b.mode === "charge" ? 0.25 : 1, flap = Math.sin(clock * 38) * 0.35;
+    SHAPES.bossWing.forEach((w, i) => drawShape(w, b.p, mul(b.m, rotZ((i ? 1 : -1) * (flap * open + (1 - open) * 0.9))), BIG, { glow: 0.2, fade: 0.45 }));
+    if (wingsOpen()) drawShape(SHAPES.glow, at(0, 1.9, -4), b.m, BIG + Math.sin(clock * 9) * 0.1, { color: hit ? WHITE : YELLOW, glow: 0.6 });
+  }
+  if (b.stage === 3) drawShape(SHAPES.heart, at(0, 1.9, -1), b.m, BIG * 1.1 + Math.max(0, Math.sin(clock * 10)) * 0.25, { color: hit ? WHITE : RED, glow: 0.65, fade });
+}
+
+function drawShip() {
+  if (cockpit || state === "dead" || (power.force > 0 && power.force < 1.5 && Math.floor(clock * 14) % 2)) return;
+  const s = player, m = mul(s.m, rotZ(-(s.lean || 0)));
+  drawShape(SHIP, s.p, m, 0.78);
+  const flame = s.boosting ? 5 : 1.2 + s.throttle * 2;
+  for (let k = 0; k < (s.boosting ? 14 : 7); k++) { const back = rand(0.8, flame); dotAt(toWorld(s.p, m, [rand(-0.18, 0.18), rand(-0.05, 0.15), -back]), 0.07, "*#+"[k % 3], s.boosting ? CYAN : back < 1.6 ? YELLOW : ORANGE); }
+  if (power.force > 0) for (let i = 0; i < 22; i++) { const a = i * 2.4 + clock * 3, y = 1 - (i + 0.5) / 11, r = Math.sqrt(1 - y * y); dotAt(add(s.p, [Math.cos(a) * r * 2, y * 2, Math.sin(a) * r * 2]), 0.05, "#", BLUE); }
+}
+
+function drawLaser() {
+  if (state !== "play" || player.beam <= 0 || !player.beamEnd) return;
+  const from = beamStart(), pulse = 1 + Math.sin(clock * 60) * 0.25, thin = Math.min(1, player.beam * 5);
+  tube(from, player.beamEnd, 0.24 * thin, WHITE, 1, "@");                 // white-hot middle
+  tube(from, player.beamEnd, 0.7 * pulse * thin, PINK, 1, "#");       // glow around it
+  dotAt(player.beamEnd, 1.8 * pulse, "@", WHITE);
+}
+
+/* =====================================================================
+   SCREEN OVERLAYS
+   ===================================================================== */
+function bar(x, y, label, value, most, color, size = 20) {
+  text(x, y, label.padEnd(7) + "[", WHITE);
+  const full = Math.round(clamp(value / most, 0, 1) * size);
+  text(x + 8, y, "#".repeat(full), color); text(x + 8 + full, y, "-".repeat(size - full), GREY, 1); text(x + 8 + size, y, "]", WHITE);
+}
+
+function drawAim() {
+  if (state !== "play") return;
+  const q = seen(add(player.p, column(player.m, 2), 60));
+  if (q[2] > 1) { const x = Math.floor(cellX(q)), y = Math.floor(cellY(q)); text(x - 2, y, "- + -", target ? RED : WHITE); }
+  if (target) {
+    const c = seen(target.p);
+    if (c[2] > 1) {
+      const x = cellX(c), y = cellY(c), r = clamp(target.size * lens / c[2] + 1, 1.5, 14), w = r / CELL_SHAPE;
+      for (const [sx, a, z] of [[-1, "/", "\\"], [1, "\\", "/"]]) { text(x + sx * w, y - r, a, RED); text(x + sx * w, y + r, z, RED); text(x + sx * w, y, "|", RED); }
+      const l = seen(leadPoint(target));
+      if (l[2] > 1) text(cellX(l) - 1, cellY(l), "[x]", YELLOW);
+    }
+  }
+}
+
+function drawWay() {
+  const to = waypoint(), q = seen(to), far = Math.round(gap(to, player.p)) + "m";
+  const cx = cols / 2, cy = rows / 2, wide = cols * 0.34, high = rows * 0.36;
+  let x = q[2] > 0.5 ? cellX(q) : 1e9, y = q[2] > 0.5 ? cellY(q) : 1e9;
+  if (Math.abs(x - cx) < wide && Math.abs(y - cy) < high) { text(x - 1, y, "<*>", YELLOW); text(x - far.length / 2, y + 1, far, YELLOW, 3); return; }
+  const a = Math.atan2(q[1], q[0] || 0.001), c = Math.cos(a), s = Math.sin(a);
+  x = cx + c * wide; y = cy - s * high;
+  const arrow = Math.abs(c) > 0.85 ? (c > 0 ? ">>>" : "<<<") : Math.abs(s) > 0.85 ? (s > 0 ? "/^\\" : "\\v/") : c * s > 0 ? (c > 0 ? "/^>" : "<v/") : (c > 0 ? "\\v>" : "<^\\");
+  text(x - 1, y, arrow, YELLOW, Math.floor(clock * 4) % 2 ? 5 : 3); text(x - far.length / 2, y + 1, far, YELLOW, 3);
+}
+
+/* Two small radars. TOP: ahead is up. SIDE: ahead is right, height is up. */
+const RW = 25, RH = 11, RANGE_X = 4.4, RANGE_Y = 8;
+let radarWalls = [new Uint8Array(RW * RH), new Uint8Array(RW * RH)], heading = [0, 0, 1];
+function drawRadar() {
+  const f = column(player.m, 2), flat = Math.hypot(f[0], f[2]);
+  if (flat > 0.2) heading = [f[0] / flat, 0, f[2] / flat];
+  const right = [heading[2], 0, -heading[0]], mx = RW >> 1, my = RH >> 1;
+  const axes = [[right, heading], [heading, [0, 1, 0]]];
+  if (radarTick++ % 5 === 0) axes.forEach(([a, b], n) => { for (let j = 0; j < RH; j++) for (let i = 0; i < RW; i++) radarWalls[n][j * RW + i] = space(add(add(player.p, a, (i - mx) * RANGE_X), b, (my - j) * RANGE_Y)) < 0 ? 1 : 0; });
+  const x0 = cols - RW - 3, tops = [rows - RH * 2 - 5, rows - RH - 2];
+  axes.forEach(([a, b], n) => {
+    const y0 = tops[n];
+    text(x0 - 1, y0 - 1, n ? "+- SIDE  Y-Z (height) ---+" : "+- TOP  X-Y --------------+", GREY, 4);
+    for (let j = 0; j < RH; j++) {
+      text(x0 - 1, y0 + j, "|", GREY, 3); text(x0 + RW, y0 + j, "|", GREY, 3);
+      for (let i = 0; i < RW; i++) text(x0 + i, y0 + j, radarWalls[n][j * RW + i] ? ":" : " ", STEEL, 1);
+    }
+    text(x0 - 1, y0 + RH, "+" + "-".repeat(RW) + "+", GREY, 3);
+    const mark = (p, ch, color, clampIt) => {
+      const d = sub(p, player.p);
+      let i = Math.round(mx + dot(d, a) / RANGE_X), j = Math.round(my - dot(d, b) / RANGE_Y);
+      if (clampIt) { i = clamp(i, 0, RW - 1); j = clamp(j, 0, RH - 1); }
+      if (i >= 0 && j >= 0 && i < RW && j < RH) text(x0 + i, y0 + j, ch, color);
+    };
+    for (const d of donuts) if (d.away <= 0 && d.type !== "train" && gap(d.p, player.p) < 60) mark(d.p, "o", DONUTS[d.type].color);
+    for (const e of enemies) if (gap(e.p, player.p) < 62) mark(e.p, e.goal ? "O" : "x", e.goal ? CYAN : RED);
+    if (boss.on && !boss.dead) mark(boss.p, "X", RED, true);
+    mark(waypoint(), "*", YELLOW, true);
+    text(x0 + mx, y0 + my, n ? ">" : "^", GREEN);
+  });
+}
+
+const TIPS = ["MOVE THE MOUSE TO STEER - FLY THROUGH THE HOLE", "W = FASTER    S = SLOWER OR STOP", "A / D = ROLL    HOLD R = LEVEL OUT", "HOLD SHIFT = BOOST    V = COCKPIT VIEW", "LEFT CLICK = SHOOT    RIGHT CLICK = LASER BEAM"];
+function drawHudS() {
+  const s = player, low = s.shield / maxShield() < 0.3;
+  bar(2, 1, "SHIELD", s.shield, maxShield(), low ? (Math.floor(clock * 5) % 2 ? RED : ORANGE) : GREEN); text(32, 1, String(Math.ceil(s.shield)), WHITE);
+  bar(2, 2, "BOOST", s.boost, maxBoost(), power.boost > 0 ? YELLOW : CYAN);
+  if (s.beam > 0) { bar(2, 3, "LASER", s.beam, S.laserTime, WHITE); text(32, 3, "FIRING", WHITE); }
+  else if (s.laser > 0) { bar(2, 3, "LASER", S.laserWait - s.laser, S.laserWait, ORANGE); text(32, 3, Math.ceil(s.laser) + "s", ORANGE); }
+  else { bar(2, 3, "LASER", 1, 1, PINK); text(32, 3, "READY", PINK); }
+  bar(2, 4, "SPEED", len(s.v), S.topSpeed * S.boostTimes, STEEL);
+  let y = 6;
+  for (const [k, name] of [["force", "FORCE FIELD"], ["boost", "FREE BOOST"], ["triple", "TRIPLE SHOT"], ["slow", "TIME SLOWED"]]) if (power[k] > 0.05) text(2, y++, DONUTS[k].mark + " " + name + " " + power[k].toFixed(0) + "s", DONUTS[k].color);
+  const keysText = "KEYS " + ["cargo", "green", "reactor"].map(k => done[k] ? "[K]" : "[ ]").join("");
+  text(cols - keysText.length - 2, 1, keysText, keyCount() === 3 ? GREEN : WHITE);
+  if (muted) text(cols - 11, 2, "SOUND OFF", GREY, 4);
+
+  const k = mission(), M = MISSIONS[k], here = whereIs(s.p).room;
+  const line = boss.on ? "" : k === "command" ? "GO TO COMMAND AND FACE THE COCKROACH" : here === k ? `${M.task}  ${progress(k)}/${M.total}` : `GO TO THE ${ROOMS[k].name}`;
+  if (line) centered(1, line, YELLOW);
+  if (!done.hangar && trained < 5) centered(3, TIPS[trained], WHITE);
+  if (boss.on && !boss.dead) {
+    const [now, most] = boss.stage === 1 ? [boss.plates.reduce((a, b) => a + Math.max(0, b), 0), TOUGH.plate * 4] : boss.stage === 2 ? [boss.glow, TOUGH.glow] : [boss.heart, TOUGH.heart], wide = 34, full = Math.ceil(now / most * wide);
+    centered(1, "THE COCKROACH - " + ["", "SHELL", "GLOWING BACK", "HEART"][boss.stage], RED);
+    centered(2, "[" + "#".repeat(Math.max(0, full)) + "-".repeat(wide - Math.max(0, full)) + "]", boss.stage === 1 ? STEEL : boss.stage === 2 ? YELLOW : RED);
+  }
+  if (note) { const row = Math.floor(rows * 0.2); clearBox((cols - note.str.length) / 2 - 2, row, note.str.length + 4, 1); centered(row, note.str, note.color, clamp(Math.floor(note.life * 6), 1, 5)); if (note.small) centered(row + 2, note.small, WHITE, clamp(Math.floor(note.life * 6), 1, 4)); }
+  drawRadar();
+  if (cockpit) { const c = Math.floor(cols / 2), b = rows - 1; for (let i = 0; i < 9; i++) { text(c - 34 - i, b - i, "//", STEEL, 4); text(c + 33 + i, b - i, "\\\\", STEEL, 4); } text(c - 33, b - 1, "=".repeat(66), STEEL, 3); }
+  if (flashHit > 0) for (let y = 0; y < rows; y++) for (const x of [0, 1, cols - 2, cols - 1]) text(x, y, "#", RED);
+}
+
+/* ---------- The full map: two boards ---------- */
+function drawMap() {
+  clearScreen();
+  centered(1, "STATION MAP", WHITE);
+  const boardW = Math.floor((cols - 9) / 2), scale = Math.min(boardW / 420, (rows - 15) / (470 * CELL_SHAPE));    // cells per unit
+  const up = scale * CELL_SHAPE;
+  const here = whereIs(player.p), goal = mission();
+  const boards = [
+    { title: "TOP BOARD  X-Y", x: 3 + (boardW - 420 * scale) / 2, y: 5, px: p => (p[0] + 210) * scale, py: p => (225 - p[2]) * up, a: 0, b: 2, h: 470 * up, w: 420 * scale, across: "X  west - east", down: "Y north" },
+    { title: "SIDE BOARD  Y-Z", x: cols - 3 - boardW, y: 5, px: p => (p[2] + 245) * (boardW / 470), py: p => (84 - p[1]) * up * 1.75, a: 2, b: 1, h: 165 * up * 1.75, w: boardW, across: "Y  south - north", down: "Z height" },
+  ];
+  for (const b of boards) {
+    const X = p => Math.round(b.x + b.px(p)), Y = p => Math.round(b.y + b.py(p));
+    text(b.x, 3, b.title, CYAN); text(b.x + b.title.length + 3, 3, b.across, GREY, 4); text(b.x, 4, "^ " + b.down, GREY, 4);
+    for (const k of CORRIDORS) {                                                  // corridors first, rooms on top
+      const shut = isShut(k), x0 = X(k.p), y0 = Y(k.p), x1 = X(k.q), y1 = Y(k.q), n = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+      for (let i = 0; i <= n; i++) text(x0 + (x1 - x0) * i / n, y0 + (y1 - y0) * i / n, shut ? "x" : Math.abs(x1 - x0) > Math.abs(y1 - y0) ? "=" : "H", shut ? RED : GREY, 3);
+    }
+    for (const r of [ROOMS.bend, ...roomList.slice(0, -1)]) {
+      const lo = sub(r.c, r.h), hi = add(r.c, r.h), x0 = X(lo), x1 = X(hi), y0 = Y(hi), y1 = Y(lo), now = here.room === r.key, w = x1 - x0 - 1;
+      for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+        const ex = x === x0 || x === x1, ey = y === y0 || y === y1;
+        text(x, y, ex && ey ? "+" : ex ? "|" : ey ? "-" : now ? "." : " ", r.key === "bend" ? GREY : r.lines, ex || ey ? (now ? 5 : 3) : 1);
+      }
+      if (r.key === "bend") continue;
+      const label = r.name.length > w ? r.name.slice(0, Math.max(0, w)) : r.name, ym = Math.floor((y0 + y1) / 2);
+      text(x0 + 1 + (w - label.length) / 2, y1 - y0 > 3 ? ym - 1 : ym, label, WHITE);
+      const state = r.key === "command" ? (keyCount() < 3 ? "LOCKED" : "BOSS") : !MISSIONS[r.key] ? "" : done[r.key] ? "DONE" : `${progress(r.key)}/${MISSIONS[r.key].total}`;
+      if (y1 - y0 > 3 && state.length <= w) text(x0 + 1 + (w - state.length) / 2, ym, state, state === "DONE" ? GREEN : state === "LOCKED" ? RED : YELLOW);
+      if (goal === r.key && y1 - y0 > 3 && w > 4) text(x0 + 1 + (w - 4) / 2, ym + 1, "GOAL", YELLOW, Math.floor(clock * 3) % 2 ? 5 : 2);
+    }
+    const f = column(player.m, 2), i = f[b.a], j = f[b.b], arrow = Math.abs(i) > Math.abs(j) ? (i > 0 ? ">" : "<") : (j > 0 ? "^" : "v");
+    text(X(player.p) - 1, Y(player.p), "(" + arrow + ")", GREEN, Math.floor(clock * 4) % 3 ? 5 : 2);
+  }
+  // Under the side board: what to do, and what the symbols mean.
+  const x = Math.floor(boards[1].x);
+  let y = Math.ceil(5 + boards[1].h) + 2;
+  text(x, y++, "CHOOSE YOUR NEXT GOAL", CYAN);
+  ["cargo", "green", "reactor"].forEach((k, i) => text(x, y++, `${i + 1}  ${done[k] ? "[DONE]" : goal === k ? "[GOAL]" : "[    ]"} ${ROOMS[k].name.padEnd(11)} ${MISSIONS[k].reward}`, done[k] ? GREEN : goal === k ? YELLOW : WHITE, done.hangar ? 5 : 2));
+  y++;
+  text(x, y++, "SPECIAL DONUTS", CYAN);
+  for (const k of ["heal", "force", "boost", "triple", "slow"]) text(x, y++, `${DONUTS[k].mark.repeat(3)}  ${DONUTS[k].text}`, DONUTS[k].color);
+  text(x, y + 1, "(^) you    xxx locked door", GREY, 4);
+  centered(rows - 2, "TAB  back to flying", GREEN);
+}
+
+const HELP = [
+  ["MOUSE steer     LEFT CLICK or SPACE shoot     A / D roll", WHITE],
+  ["RIGHT CLICK or E laser beam (12 seconds to recharge)", PINK],
+  ["W / S speed     SHIFT boost     HOLD R level out     V view", WHITE],
+  ["TAB map     M mute     C colour / classic", GREY, 4],
+];
+const asTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+
+function draw(dt) {
+  clearScreen();
+  if (state === "map") { drawMap(); present(); return; }
+  placeCamera(state === "pause" ? 0 : dt);
+  drawStation();
+  const lesson = done.hangar ? null : donuts.filter(d => d.type === "train")[trained], close = p => gap(p, player.p) < 175;
+  for (const d of donuts) if (close(d.p)) drawDonut(d, lesson);
+  for (const c of crystals) if (close(c.p)) { drawShape(CRYSTAL, c.p, rotY(c.spin), 1.5, { glow: 0.35 }); for (let i = 0; i < 6; i++) dotAt(add(c.p, [Math.cos(c.spin + i) * 3, Math.sin(clock * 2 + i) * 1.5, Math.sin(c.spin + i) * 3]), 0.12, "*", WHITE); }
+  for (const e of enemies) if (close(e.p)) drawBug(e);
+  if (boss.on) drawBoss();
+  for (const b of bullets) for (let k = 0; k < 4; k++) dotAt(add(b.p, b.dir, -k * 0.9), 0.16, k ? "=" : "#", power.triple > 0 ? RED : YELLOW, 5 - k);
+  for (const s of shots) { dotAt(s.p, 0.75, "@", s.color); dotAt(add(s.p, unit(s.v), -1.1), 0.4, "o", s.color, 3); }
+  for (const b of bits) dotAt(b.p, 0.22, b.life > 0.5 ? "@" : b.life > 0.25 ? "*" : ".", b.color, clamp(Math.floor(b.life * 8), 0, 5));
+  drawLaser();
+  drawShip();
+  drawAim();
+  if (state !== "win") { if (state === "play" && !boss.dead && (!boss.on || seen(boss.p)[2] < 1)) drawWay(); drawHudS(); }
+
+  const mid = Math.floor(rows / 2);
+  if (state === "pause") { bigText(mid - 10, "PAUSED", YELLOW, "#"); panel(mid, [["CLICK or P  continue        Q  menu (progress is saved)", GREEN], ["", WHITE], ...HELP, [`I  flip up / down: ${flipY ? "ON" : "OFF"}     [ ]  mouse speed: ${Math.round(sensitivity * 100)}%`, GREY, 4]]); }
+  if (state === "dead" && deadFor > 0.9) { bigText(mid - 10, "DESTROYED", RED, "#"); panel(mid, [["Your finished missions are safe", WHITE], ["", WHITE], ["CLICK or ENTER  try again from " + ROOMS[lastRoom].name, GREEN], ["Q  menu", GREY, 4]]); }
+  if (state === "win") {
+    bigText(mid - 12, "VICTORY", GREEN, "@");
+    panel(mid - 2, [["Station saved! The cockroach is dead. The bugs are gone. Well flown, pilot.", WHITE], ["", WHITE], ["TIME  " + asTime(stats.time) + (stats.record ? "   *** BEST TIME! ***" : "   BEST " + asTime(bestTime)), YELLOW], [`DESTROYED ${stats.deaths} TIMES     ACCURACY ${stats.shots ? Math.min(100, Math.round(stats.hits / stats.shots * 100)) : 0}%`, GREY, 4], ["", WHITE], ["ENTER or CLICK  menu", GREEN]]);
+  }
+  present();
+}
+
+/* =====================================================================
+   MOUSE AND KEYS
+   ===================================================================== */
+function grabMouse() {
+  askedAt = performance.now();
+  try { const p = canvas.requestPointerLock && canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch {}
+}
+function pauseS() { if (inStation && (state === "play" || state === "map")) { state = "pause"; keys.clear(); firing = false; if (document.pointerLockElement) document.exitPointerLock(); } }
+function resume() { state = "play"; mouseX = mouseY = 0; grabMouse(); }
+function retry() { boss = { on: false, dead: false, stage: boss.stage, hurt: boss.on ? { plates: boss.plates, glow: boss.glow, heart: boss.heart } : boss.hurt }; enemies = enemies.filter(e => e.kind !== "baby"); bullets = []; shots = []; spawnPlayer(); state = "play"; note = null; grabMouse(); }
+function leave() { if (state !== "win") save(); if (document.pointerLockElement) document.exitPointerLock(); goToMenu(); }
+
+document.addEventListener("pointerlockchange", () => {
+  captured = document.pointerLockElement === canvas;
+  if (!captured && inStation && state === "play") pauseS();        // Esc releases the mouse and pauses
+});
+addEventListener("mousemove", e => {
+  if (!inStation) return;
+  if (captured) { if (state === "play") { mouseX += e.movementX; mouseY += e.movementY; } }
+  else { stickX = clamp(e.clientX / innerWidth * 2 - 1, -1, 1); stickY = clamp(e.clientY / innerHeight * 2 - 1, -1, 1); }
+});
+canvas.addEventListener("mousedown", e => {
+  if (!inStation) return;
+  if (e.button === 2) { wakeAudio(); startLaser(); return; }
+  if (e.button !== 0) return;
+  wakeAudio();
+  if (state === "play") { firing = true; if (!captured) grabMouse(); }
+  else if (state === "pause") resume();
+  else if (state === "dead" && deadFor > 0.9) retry();
+  else if (state === "win") leave();
+});
+addEventListener("mouseup", e => { if (e.button === 0) firing = false; });
+addEventListener("contextmenu", e => { if (inStation) e.preventDefault(); });   // right click fires the laser instead
+addEventListener("blur", pauseS);
+document.addEventListener("visibilitychange", () => { if (document.hidden) pauseS(); });
+
+const HOLD = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "ShiftLeft", "ShiftRight", "Space", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"];
+function keyDown(e) {
+  const c = e.code;
+  if (HOLD.includes(c)) { if (state === "play") keys.add(c); e.preventDefault(); return true; }
+  if (c === "Tab") { e.preventDefault(); if (!e.repeat) { if (state === "play") { state = "map"; keys.clear(); firing = false; } else if (state === "map") { state = "play"; mouseX = mouseY = 0; } } return true; }
+  if (e.repeat) return true;
+  if (c === "Enter" || c === "NumpadEnter") { if (state === "dead" && deadFor > 0.9) retry(); else if (state === "win") leave(); else if (state === "pause") resume(); }
+  else if (c === "KeyP") { if (state === "play") pauseS(); else if (state === "pause") resume(); }
+  else if (c === "Escape") { if (state === "map") state = "play"; else if (state === "play") pauseS(); }
+  else if (c === "KeyQ") { if (state === "pause" || state === "win" || (state === "dead" && deadFor > 0.9)) leave(); }
+  else if (c === "KeyE") startLaser();
+  else if (c === "KeyV") { cockpit = !cockpit; saveOptions(); }
+  else if (c === "KeyI") { flipY = !flipY; saveOptions(); say("UP / DOWN " + (flipY ? "FLIPPED" : "NORMAL")); }
+  else if (c === "BracketLeft" || c === "BracketRight") { sensitivity = clamp(Math.round((sensitivity + (c === "BracketLeft" ? -0.1 : 0.1)) * 10) / 10, 0.3, 3); saveOptions(); say("MOUSE SPEED " + Math.round(sensitivity * 100) + "%"); }
+  else if (/^Digit[123]$/.test(c)) { if (state === "map" && done.hangar) picked = ["cargo", "green", "reactor"][c[5] - 1]; }
+  else return false;                                                // M and C are shared with Classic
+  return true;
+}
+const keyUp = e => { keys.delete(e.code); };
+
+let owedS = 0;
+function frame(dt) {
+  if (state !== "pause" && state !== "map") { owedS = Math.min(owedS + dt, 0.1); while (owedS >= 1 / 60) { tick(1 / 60); owedS -= 1 / 60; if (!inStation) return; } }
+  draw(dt);
+}
+
+return { start, saved, frame, keyDown, keyUp,
+  /* used only for testing from the browser console */
+  test: { get s() { return { state, done, gone, boss, player, enemies, donuts, crystals, bullets, shots, power, stats, target, lastRoom, entry, trained, eye, captured, note }; },
+    set state(v) { state = v; }, set entry(v) { entry = v; }, tick, draw, space, whereIs, waypoint, mission, route, canSee, ROOMS, CORRIDORS, DOORS, keys, facing, column, weakSpots, toWorld, complete, hurtPlayer, inRoom, enemiesOff() { enemies = []; }, fire(v) { firing = v; }, startLaser, retry, hitBug, leadPoint } };
+})();
+</script>
+
+<script>
+resize();
+newGame();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

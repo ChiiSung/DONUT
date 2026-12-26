@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DONUT RUN - How to make mods</title>
+<style>
+  :root { --pink: #ff7ac8; --green: #5dff8f; --yellow: #ffe14d; --cyan: #5ce1ff; --text: #e6e6ea; --quiet: #a4abbd; --line: #2b2f3a; --box: #12141b; --mono: Consolas, Menlo, "DejaVu Sans Mono", "Courier New", monospace; }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: #08090d; color: var(--text); font: 17px/1.6 system-ui, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 32px 20px 96px; }
+  h1, h2, h3, th, button, nav { font-family: var(--mono); }
+  h1 { color: var(--pink); font-size: clamp(28px, 6vw, 46px); line-height: 1.1; margin: 0 0 12px; }
+  h2 { color: var(--yellow); font-size: 24px; margin: 64px 0 12px; padding-top: 16px; border-top: 1px dashed var(--line); }
+  h3 { color: var(--cyan); font-size: 18px; margin: 32px 0 8px; }
+  p, li { max-width: 68ch; }
+  a { color: var(--cyan); }
+  .lead { font-size: 19px; }
+  .quiet { color: var(--quiet); }
+  nav { display: flex; flex-wrap: wrap; gap: 8px; margin: 28px 0 0; padding: 0; }
+  nav a { border: 1px solid var(--line); padding: 6px 12px; text-decoration: none; font-size: 15px; color: var(--text); }
+  nav a:hover, nav a:focus-visible { border-color: var(--pink); color: var(--pink); }
+  code { font-family: var(--mono); font-size: 0.93em; color: var(--green); white-space: nowrap; }
+  pre { background: var(--box); border: 1px solid var(--line); padding: 16px; overflow-x: auto; font: 15px/1.55 var(--mono); margin: 0; color: var(--text); tab-size: 2; }
+  .code { margin: 16px 0 24px; }
+  .code div { display: flex; gap: 8px; justify-content: flex-end; margin-bottom: 8px; }
+  button { background: none; border: 1px solid var(--green); color: var(--green); font-size: 14px; padding: 8px 14px; cursor: pointer; }
+  button:hover, button:focus-visible { background: var(--green); color: #08090d; }
+  .scroll { overflow-x: auto; margin: 12px 0 24px; }
+  table { border-collapse: collapse; width: 100%; font-size: 16px; }
+  th { text-align: left; color: var(--quiet); font-weight: normal; font-size: 14px; }
+  th, td { padding: 7px 14px 7px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:nth-child(n+2):not(:last-child) { white-space: nowrap; font-variant-numeric: tabular-nums; }
+  td:last-child { min-width: 200px; }
+  .colors { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 8px; padding: 0; list-style: none; font: 16px var(--mono); }
+  .colors li::before { content: "@@ "; }
+  @media (max-width: 640px) {            /* two-column tables become a list */
+    #hooks tr, #commands tr, #news tr, #hooks td, #commands td, #news td { display: block; }
+    #hooks tr:first-child, #commands tr:first-child, #news tr:first-child { display: none; }
+    #hooks tr, #commands tr, #news tr { border-bottom: 1px solid var(--line); padding: 10px 0; }
+    #hooks td, #commands td, #news td { border: 0; padding: 0; min-width: 0; }
+    #hooks code, #commands code, #news code { white-space: normal; }
+  }
+  @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }
+</style>
+</head>
+<body>
+<main>
+
+<h1>HOW TO MAKE MODS</h1>
+<p class="lead">A mod is a small text file that changes DONUT RUN: how it looks, how it plays, or both. You need no special tools. Notepad is enough.</p>
+<p><a href="donut-run.html">Back to the game</a></p>
+<nav aria-label="On this page">
+  <a href="#install">INSTALL ONE</a> <a href="#first">YOUR FIRST MOD</a> <a href="#rules">HOW TO WRITE IT</a> <a href="#looks">LOOKS</a> <a href="#parts">BUILD A BODY</a> <a href="#numbers">NUMBERS</a> <a href="#bugs">BUGS</a> <a href="#donuts">DONUTS</a> <a href="#add">PUT THINGS IN HALLS</a> <a href="#boss">BOSS</a> <a href="#scripts">SCRIPTS</a> <a href="#wrong">MISTAKES</a> <a href="#safe">IS IT SAFE?</a>
+</nav>
+
+<h2 id="install">Install a mod</h2>
+<ol>
+  <li>Open the game and choose <b>MODS</b>.</li>
+  <li>Press <b>INSTALL A MOD FILE</b> and pick the file. On a computer you can also drag the file onto the game.</li>
+  <li>The mod is on right away. Start a flight and try it.</li>
+</ol>
+<p>You can switch every mod on and off, or remove it, in the same screen. Switching a mod off always brings the normal game back.</p>
+
+<h2 id="first">Your first mod</h2>
+<p>This mod gives you a yellow ship that flies faster and shoots three bullets at once.</p>
+<div class="code"><pre data-mod="my-first-mod">mod({
+  name: "MY FIRST MOD",
+  author: "me",
+  about: "A fast yellow ship that shoots three bullets at once.",
+
+  ship: { color: "yellow", trim: "red" },
+
+  station: {
+    topSpeed: 40,      // normal is 28
+    bullets: 3,        // normal is 1
+  },
+});
+</pre></div>
+<ol>
+  <li>Press <b>SAVE AS FILE</b> above the text. Your browser puts the file with your other downloads.</li>
+  <li>Install it in the game and fly a round in Station.</li>
+  <li>Now make it yours. Double-click the file to open it in Notepad, change a number or a color, and save it.</li>
+  <li>Install the same file again. The game sees the same name and replaces the old version.</li>
+</ol>
+<p>The MODS screen comes with five examples. Each one has a <b>SAVE AS FILE</b> button too. Changing a mod that already works is the easiest way to learn.</p>
+
+<h2 id="rules">How to write it</h2>
+<ul>
+  <li>Everything goes between <code>mod({</code> and <code>});</code></li>
+  <li>A mod needs a <code>name</code>. <code>author</code> and <code>about</code> are nice to have. Everything else is up to you, so leave out what you do not want to change.</li>
+  <li>Put a comma after every item. Text goes between quotes, numbers do not.</li>
+  <li>Capital letters matter: <code>topSpeed</code> works, <code>topspeed</code> does not.</li>
+  <li>Everything after <code>//</code> is a note for yourself. The game skips it.</li>
+</ul>
+<p>Did something go wrong? The game tells you the line, or the name it did not understand.</p>
+
+<h2 id="looks">Change the looks</h2>
+<p>These parts only change how the game looks, so your records still count.</p>
+
+<h3>colors</h3>
+<p>The game draws everything with 15 colors. Give a color a new code, and everything in that color changes. The codes mean red, green and blue, from <code>00</code> to <code>ff</code>.</p>
+<div class="code"><pre data-part>colors: { pink: "#ff3030", blue: "#8040ff" },</pre></div>
+<ul class="colors" id="colors">
+  <li style="color:#ececec">white</li><li style="color:#5dff8f">green</li><li style="color:#ff7ac8">pink</li><li style="color:#e2aa62">dough</li><li style="color:#ffe14d">yellow</li>
+  <li style="color:#ff5a4d">red</li><li style="color:#5ce1ff">cyan</li><li style="color:#8a93a8">grey</li><li style="color:#ff9a3d">orange</li><li style="color:#c48cff">purple</li>
+  <li style="color:#6096ff">blue</li><li style="color:#c4f050">lime</li><li style="color:#be763e">brown</li><li style="color:#46cdb9">teal</li><li style="color:#808ca5">steel</li>
+</ul>
+<p>Everywhere else in a mod you use these names, not the codes.</p>
+
+<h3>symbols</h3>
+<p>The symbols that the game draws with, from dark to bright. The normal ones are <code>.,-~:;=!*#$@</code></p>
+<div class="code"><pre data-part>symbols: " .:-=+*%#@",</pre></div>
+
+<h3>ship</h3>
+<p>Change the colors and the size, or <a href="#parts">build a completely new ship</a> from parts. This also changes the ship in Classic.</p>
+<div class="code"><pre data-part>ship: { color: "cyan", trim: "yellow", size: 1.3 },</pre></div>
+
+<h3>rooms</h3>
+<p>Give the halls another name and other colors. <code>color</code> is for the walls and <code>lines</code> is for the lines on the floor.</p>
+<div class="code"><pre data-part>rooms: {
+  hub:        { name: "DISCO", color: "pink", lines: "yellow" },
+  greenhouse: { color: "orange", lines: "red" },
+},</pre></div>
+<p>The halls are called <code>hangar</code>, <code>hub</code>, <code>cargo</code>, <code>greenhouse</code>, <code>reactor</code> and <code>command</code>.</p>
+
+<h2 id="parts">Build a body from parts</h2>
+<p>Ships and bugs can have a body that you make yourself. It is a list of parts, and every part is one of these:</p>
+<div class="scroll"><table>
+  <tr><th>part</th><th>example</th><th>what it is</th></tr>
+  <tr><td><code>ball</code></td><td><code>ball: [2, 1, 4]</code></td><td>A round shape: width, height, length. One number makes a perfect ball.</td></tr>
+  <tr><td><code>box</code></td><td><code>box: [2, 1, 4]</code></td><td>A box: width, height, length.</td></tr>
+  <tr><td><code>ring</code></td><td><code>ring: [3, 0.5]</code></td><td>A ring: how wide it is, and how thick.</td></tr>
+  <tr><td><code>sheet</code></td><td><code>sheet: [[0,0,1], [3,0,0], [0,0,-1]]</code></td><td>A flat piece between 3 to 12 points. Good for wings.</td></tr>
+  <tr><td><code>line</code></td><td><code>line: [[0,0,0], [2,1,0]]</code></td><td>A thin line between two points. Good for legs.</td></tr>
+</table></div>
+<p>Each part can also have:</p>
+<ul>
+  <li><code>color</code>, and for a ball also <code>stripes</code> in a second color.</li>
+  <li><code>at: [1, 0, 2]</code> moves it: right, up, forward. Use minus for left, down and back.</li>
+  <li><code>turn: [0, 45, 0]</code> turns it, in degrees: nose up, to the right, roll.</li>
+  <li><code>thick</code> and <code>wiggle</code>, only for lines. A line that wiggles looks like a walking leg.</li>
+</ul>
+<div class="code"><pre data-mod="flying-saucer">mod({
+  name: "FLYING SAUCER",
+  about: "Turns your ship into a flying saucer.",
+
+  ship: {
+    parts: [
+      { ball: [3, 0.7, 3], color: "steel", stripes: "white" },         // the flat body
+      { ball: [1.2, 1, 1.2], at: [0, 0.3, 0], color: "cyan" },         // the glass dome
+      { ring: [3, 0.2], turn: [90, 0, 0], color: "yellow" },           // lights around it
+      { line: [[0, 0.7, 0], [0, 1.4, -0.3]], color: "red" },           // antenna
+    ],
+  },
+});
+</pre></div>
+<p>A body can have up to 16 solid parts and 24 lines. The normal ship is about 2.5 wide and 2 long.</p>
+
+<h2 id="numbers">Change the numbers</h2>
+<h3>station</h3>
+<div class="code"><pre data-part>station: { topSpeed: 40, laserWait: 6, shield: 200 },</pre></div>
+<div class="scroll"><table id="station">
+  <tr><th>name</th><th>normal</th><th>from - to</th><th>what it does</th></tr>
+  <tr><td><code>topSpeed</code></td><td>28</td><td>5 - 70</td><td>Your fastest speed without boost</td></tr>
+  <tr><td><code>throttleRate</code></td><td>26</td><td>5 - 100</td><td>How quickly you speed up and slow down</td></tr>
+  <tr><td><code>boostTimes</code></td><td>2.1</td><td>1 - 4</td><td>How many times faster you are with boost</td></tr>
+  <tr><td><code>boostTime</code></td><td>3</td><td>0.5 - 60</td><td>Seconds of boost in a full tank</td></tr>
+  <tr><td><code>boostTimeUp</code></td><td>5.5</td><td>0.5 - 60</td><td>The same, once the Reactor is cleared</td></tr>
+  <tr><td><code>maxTurn</code></td><td>3.4</td><td>0.5 - 8</td><td>The sharpest turn with the mouse</td></tr>
+  <tr><td><code>keyTurn</code></td><td>1.7</td><td>0.3 - 6</td><td>How fast you turn with the arrow keys</td></tr>
+  <tr><td><code>rollSpeed</code></td><td>2.6</td><td>0 - 8</td><td>How fast you roll</td></tr>
+  <tr><td><code>shield</code></td><td>100</td><td>1 - 1000</td><td>Your shield when it is full</td></tr>
+  <tr><td><code>shieldUp</code></td><td>150</td><td>1 - 1000</td><td>The same, once the Cargo Bay is cleared</td></tr>
+  <tr><td><code>shipRadius</code></td><td>1</td><td>0.4 - 2</td><td>How close you can get to walls and bugs before you touch them</td></tr>
+  <tr><td><code>fireGap</code></td><td>0.16</td><td>0.04 - 2</td><td>Seconds between two shots, so less is faster</td></tr>
+  <tr><td><code>fireGapUp</code></td><td>0.1</td><td>0.04 - 2</td><td>The same, once the Greenhouse is cleared</td></tr>
+  <tr><td><code>bullets</code></td><td>1</td><td>1 - 9</td><td>Bullets per shot</td></tr>
+  <tr><td><code>bulletHit</code></td><td>1</td><td>0 - 100</td><td>Damage of one bullet</td></tr>
+  <tr><td><code>bulletSpeed</code></td><td>125</td><td>20 - 200</td><td>How fast bullets fly</td></tr>
+  <tr><td><code>bulletSpread</code></td><td>0.06</td><td>0 - 0.5</td><td>How far bullets spread when you shoot several at once</td></tr>
+  <tr><td><code>homing</code></td><td>1.5</td><td>0 - 10</td><td>How strongly bullets turn towards the target</td></tr>
+  <tr><td><code>laserTime</code></td><td>1.2</td><td>0.1 - 10</td><td>Seconds that the laser beam lasts</td></tr>
+  <tr><td><code>laserWait</code></td><td>12</td><td>0 - 60</td><td>Seconds that the laser needs to recharge</td></tr>
+  <tr><td><code>laserHit</code></td><td>5</td><td>0 - 100</td><td>Damage of the laser, ten times a second</td></tr>
+  <tr><td><code>laserReach</code></td><td>110</td><td>5 - 300</td><td>How far the laser reaches</td></tr>
+  <tr><td><code>donutSize</code></td><td>1.6</td><td>1 - 2.2</td><td>How big the donuts are</td></tr>
+  <tr><td><code>donutReturn</code></td><td>30</td><td>1 - 600</td><td>Seconds until a used donut comes back</td></tr>
+</table></div>
+
+<h3>classic</h3>
+<div class="code"><pre data-part>classic: { shields: 5, threadPoints: 1000 },</pre></div>
+<div class="scroll"><table id="classic">
+  <tr><th>name</th><th>normal</th><th>from - to</th><th>what it does</th></tr>
+  <tr><td><code>shields</code></td><td>3</td><td>1 - 9</td><td>How many hits you can take</td></tr>
+  <tr><td><code>safeTime</code></td><td>1.5</td><td>0.2 - 10</td><td>Seconds that nothing can hurt you after a hit</td></tr>
+  <tr><td><code>shipSpeedX</code></td><td>11</td><td>2 - 40</td><td>How fast you move left and right</td></tr>
+  <tr><td><code>shipSpeedY</code></td><td>9</td><td>2 - 40</td><td>How fast you move up and down</td></tr>
+  <tr><td><code>shipRadius</code></td><td>0.5</td><td>0.1 - 1.5</td><td>How close things can come before they hit you</td></tr>
+  <tr><td><code>startSpeed</code></td><td>20</td><td>5 - 80</td><td>Speed at the start of a run</td></tr>
+  <tr><td><code>topSpeed</code></td><td>44</td><td>5 - 100</td><td>Speed at the hardest moment</td></tr>
+  <tr><td><code>startGap</code></td><td>1.45</td><td>0.25 - 5</td><td>Seconds between two waves at the start</td></tr>
+  <tr><td><code>endGap</code></td><td>0.62</td><td>0.2 - 5</td><td>Seconds between two waves at the hardest moment</td></tr>
+  <tr><td><code>fireDelay</code></td><td>0.14</td><td>0.03 - 2</td><td>Seconds between two shots</td></tr>
+  <tr><td><code>bulletSpeed</code></td><td>90</td><td>20 - 200</td><td>How fast bullets fly</td></tr>
+  <tr><td><code>bulletForgiveness</code></td><td>0.4</td><td>0 - 3</td><td>How far a bullet may miss a ring and still count</td></tr>
+  <tr><td><code>shootPoints</code></td><td>100</td><td>0 - 100000</td><td>Points for shooting a donut</td></tr>
+  <tr><td><code>threadPoints</code></td><td>500</td><td>0 - 100000</td><td>Points for flying through a donut</td></tr>
+  <tr><td><code>crystalPoints</code></td><td>50</td><td>0 - 100000</td><td>Points for a crystal when your shields are full</td></tr>
+</table></div>
+<p>With a mod that changes the rules, your Classic best score is kept separately and Station does not save a best time. That keeps your real records honest.</p>
+
+<h2 id="bugs">Change bugs or make new ones</h2>
+<p>Use the name of a bug from the game to change it. Use a new name to make a new bug.</p>
+<div class="code"><pre data-part>bugs: {
+  wasp: { health: 8, color: "red" },        // change every wasp
+
+  bigwasp: {                                // a new bug
+    like: "wasp",                           // start as a wasp, but:
+    size: 4,
+    health: 40,
+    speed: 10,
+    shot: { every: 2, count: 5, spread: 0.2, damage: 5, color: "pink" },
+  },
+},</pre></div>
+<p>A new bug does not appear by itself. <a href="#add">Put it in a hall</a>, or let a <a href="#scripts">script</a> do it.</p>
+<div class="scroll"><table>
+  <tr><th>name</th><th>from - to</th><th>what it does</th></tr>
+  <tr><td><code>like</code></td><td>a bug</td><td>The bug it starts from: <code>wasp</code>, <code>pod</code>, <code>beetle</code>, <code>nest</code>, <code>generator</code> or <code>baby</code></td></tr>
+  <tr><td><code>health</code></td><td>1 - 10000</td><td>Damage it can take</td></tr>
+  <tr><td><code>size</code></td><td>0.4 - 7</td><td>How big it is. A wasp is 1.7 and a beetle is 3.3</td></tr>
+  <tr><td><code>speed</code></td><td>0 - 60</td><td>How fast it flies. A wasp does 18 and a beetle 8</td></tr>
+  <tr><td><code>ram</code></td><td>0 - 1000</td><td>Damage when you bump into it</td></tr>
+  <tr><td><code>color</code></td><td>a color</td><td>Paints the whole bug in one color</td></tr>
+  <tr><td><code>moves</code></td><td>a word</td><td><code>"fly"</code> circles around you, <code>"rush"</code> comes straight at you, <code>"still"</code> stays where it is</td></tr>
+  <tr><td><code>shot</code></td><td>see below</td><td>How it shoots, or <code>false</code> if it should not</td></tr>
+  <tr><td><code>hatches</code></td><td>a bug</td><td>The bug that keeps coming out of it, like wasps out of a nest. <code>false</code> for none</td></tr>
+  <tr><td><code>parts</code></td><td>a list</td><td><a href="#parts">A body that you make yourself</a></td></tr>
+</table></div>
+<p>A <code>shot</code> can have: <code>every</code> (seconds between shots), <code>count</code> (bullets at once, up to 12), <code>burst</code> (shots in a row, up to 10), <code>speed</code>, <code>damage</code>, <code>spread</code> (0 is perfect aim) and <code>color</code>.</p>
+
+<h2 id="donuts">Make special donuts</h2>
+<p>Change <code>heal</code>, <code>force</code>, <code>boost</code>, <code>triple</code> or <code>slow</code>, or use a new name for a new donut.</p>
+<div class="code"><pre data-part>donuts: {
+  super: {
+    mark: "$",                     // the symbol that circles around it
+    color: "orange",
+    text: "SUPER DONUT",           // what you read when you fly through it
+    gives: { shield: 50, force: 5, triple: 10 },
+  },
+},</pre></div>
+<p>A donut can give <code>shield</code> points, seconds of <code>force</code>, <code>boost</code>, <code>triple</code> or <code>slow</code>, and <code>laser: true</code> to recharge the laser.</p>
+
+<h2 id="add">Put things in the halls</h2>
+<div class="code"><pre data-part>add: [
+  { bug: "beetle", room: "hub", count: 3 },          // three beetles somewhere in the hub
+  { donut: "heal", room: "hub", at: [12, -4, 6] },   // a donut in exactly this place
+],</pre></div>
+<p>Without <code>at</code>, the game finds a free place. With <code>at</code>, you choose it: the numbers are <b>X, Y, Z</b>, exactly as on the station map, counted from the middle of the hall.</p>
+<p>To find a good place, fly there and open the map. At the bottom it says something like <code>You are in HUB at [12, -4, 6]</code>. Copy those numbers.</p>
+
+<h2 id="boss">Change the boss</h2>
+<div class="code"><pre data-part>boss: { name: "THE MOTH", color: "purple", size: 1.6, speed: 1.3, shell: 20, back: 100, heart: 120 },</pre></div>
+<p><code>shell</code> (normal 36) is the health of each of the four plates. <code>back</code> (normal 150) and <code>heart</code> (normal 170) are for the second and third part of the fight. <code>size</code> goes from 0.7 to 1.8 (normal 1.4) and <code>speed</code> from 0.3 to 3 (normal 1).</p>
+
+<h2 id="scripts">Scripts: make things happen</h2>
+<p>A mod can have functions. The game calls them while you fly in Station. The first example is only a few lines long:</p>
+<div class="code"><pre data-mod="vampire">mod({
+  name: "VAMPIRE",
+  about: "Every bug you destroy repairs your shield a little.",
+
+  onKill(game, bug) {
+    game.heal(5);
+    game.say("+5 SHIELD", "green");
+  },
+});
+</pre></div>
+<p>This one adds a new move with its own key. List your keys under <code>keys</code>. On a phone, each of them becomes a button on the screen.</p>
+<div class="code"><pre data-mod="dash">mod({
+  name: "DASH",
+  about: "Press G to dash forward.",
+  keys: { G: "DASH" },
+
+  onKey(game, key) {
+    game.push(game.forward, 90);
+    game.sound(300, 900, 0.2);
+  },
+});
+</pre></div>
+<p class="quiet">Free keys: B F G H J K L N O T U X Y Z and 0 to 9.</p>
+
+<h3>When the game calls you</h3>
+<div class="scroll"><table id="hooks">
+  <tr><th>function</th><th>when</th></tr>
+  <tr><td><code>onStart(game)</code></td><td>Your ship appears, at the start and after every crash</td></tr>
+  <tr><td><code>onTick(game)</code></td><td>Ten times a second</td></tr>
+  <tr><td><code>onKey(game, key)</code></td><td>One of your keys is pressed</td></tr>
+  <tr><td><code>onShoot(game)</code></td><td>You shoot</td></tr>
+  <tr><td><code>onLaser(game)</code></td><td>You fire the laser</td></tr>
+  <tr><td><code>onKill(game, bug)</code></td><td>A bug is destroyed</td></tr>
+  <tr><td><code>onHurt(game, damage)</code></td><td>You are hit</td></tr>
+  <tr><td><code>onDonut(game, name)</code></td><td>You fly through a special donut</td></tr>
+  <tr><td><code>onRoom(game, room)</code></td><td>You enter another hall</td></tr>
+  <tr><td><code>onMission(game, room)</code></td><td>The mission of a hall is finished</td></tr>
+  <tr><td><code>onBoss(game, part)</code></td><td>Part 1, 2 or 3 of the boss fight begins</td></tr>
+  <tr><td><code>onDead(game)</code></td><td>Your ship is destroyed</td></tr>
+  <tr><td><code>onWin(game)</code></td><td>The boss is dead</td></tr>
+</table></div>
+
+<h3>What you can ask the game to do</h3>
+<div class="scroll"><table id="commands">
+  <tr><th>write this</th><th>what happens</th></tr>
+  <tr><td><code>game.say("HELLO", "pink", "small text")</code></td><td>Shows a message</td></tr>
+  <tr><td><code>game.sound("boom")</code></td><td>Plays a sound: shoot, clank, boom, hurt, crystal, thread, start or over</td></tr>
+  <tr><td><code>game.sound(300, 900, 0.2)</code></td><td>Plays a tone that goes from 300 to 900 in 0.2 seconds</td></tr>
+  <tr><td><code>game.bar("FUEL", 3, 10, "lime", "LOW")</code></td><td>Shows a bar under SPEED: name, how full, how much is full, color, a short word. <code>game.bar("FUEL")</code> removes it</td></tr>
+  <tr><td><code>game.heal(20)</code> <code>game.hurt(10)</code></td><td>Repairs or damages your shield</td></tr>
+  <tr><td><code>game.power("force", 5)</code></td><td>Gives you force, boost, triple or slow for 5 seconds</td></tr>
+  <tr><td><code>game.refill("laser")</code></td><td>Fills your laser, boost or shield</td></tr>
+  <tr><td><code>game.set("topSpeed", 50)</code></td><td>Changes one of the <a href="#numbers">Station numbers</a> until the flight ends</td></tr>
+  <tr><td><code>game.spawn("wasp", { count: 3 })</code></td><td>Lets bugs loose near you. Add <code>room: "cargo"</code> or <code>at: bug.at</code> to choose where</td></tr>
+  <tr><td><code>game.hit(game.bugs[0], 5)</code></td><td>Damages one bug. <code>game.hit(game.boss, 5)</code> hits the boss</td></tr>
+  <tr><td><code>game.blast(place, 12, 30, "red")</code></td><td>An explosion: place, size, damage, color. It never hurts you</td></tr>
+  <tr><td><code>game.shoot({ angle: 90, damage: 3 })</code></td><td>Shoots one extra bullet. Also: tilt, speed, color, seconds and homing</td></tr>
+  <tr><td><code>game.push(game.forward, 60)</code></td><td>Pushes your ship in a direction</td></tr>
+  <tr><td><code>game.move([0, 0, 0])</code></td><td>Puts your ship in another place, if there is room</td></tr>
+  <tr><td><code>game.sparks(bug.at, "cyan", 30, 10)</code></td><td>Throws sparks: place, color, how many, how far</td></tr>
+</table></div>
+<p>Six helpers make scripts shorter:</p>
+<ul>
+  <li><code>game.after(2, () =&gt; { ... })</code> does something once, after 2 seconds.</li>
+  <li><code>game.every(5, () =&gt; { ... })</code> does something every 5 seconds. Start it in <code>onStart</code>.</li>
+  <li><code>game.ahead(20)</code> is the place 20 steps in front of you, or just before the wall.</li>
+  <li><code>game.distance(a, b)</code> is the distance between two places.</li>
+  <li><code>game.random(1, 6)</code> is a random number between 1 and 6.</li>
+  <li><code>game.pick(["wasp", "beetle"])</code> picks one thing from a list.</li>
+</ul>
+
+<h3>What you can look at</h3>
+<div class="scroll"><table id="news">
+  <tr><th>name</th><th>what it is</th></tr>
+  <tr><td><code>game.time</code></td><td>Seconds since the flight began</td></tr>
+  <tr><td><code>game.room</code></td><td>The hall you are in, or <code>"corridor"</code></td></tr>
+  <tr><td><code>game.at</code></td><td>Your place in the station, as <code>[X, Y, Z]</code></td></tr>
+  <tr><td><code>game.forward</code> <code>game.up</code> <code>game.right</code></td><td>The directions of your ship</td></tr>
+  <tr><td><code>game.wall</code></td><td>The distance to the wall in front of you</td></tr>
+  <tr><td><code>game.speed</code></td><td>How fast you fly</td></tr>
+  <tr><td><code>game.shield</code> <code>game.maxShield</code></td><td>Your shield now, and when it is full</td></tr>
+  <tr><td><code>game.boost</code> <code>game.maxBoost</code></td><td>Your boost now, and when it is full</td></tr>
+  <tr><td><code>game.laser</code></td><td>Seconds until the laser is ready. 0 means ready</td></tr>
+  <tr><td><code>game.powers</code></td><td>Seconds left of force, boost, triple and slow, for example <code>game.powers.force</code></td></tr>
+  <tr><td><code>game.bugs</code></td><td>All bugs, the nearest one first. Each has <code>kind</code>, <code>health</code>, <code>size</code>, <code>at</code>, <code>far</code>, <code>room</code> and <code>sees</code> (true if it sees you)</td></tr>
+  <tr><td><code>game.boss</code></td><td><code>null</code>, or during the fight: <code>stage</code>, <code>health</code>, <code>at</code> and <code>far</code></td></tr>
+  <tr><td><code>game.missions</code></td><td>The halls you have finished</td></tr>
+  <tr><td><code>game.deaths</code></td><td>How often you were destroyed</td></tr>
+  <tr><td><code>game.settings</code></td><td>All Station numbers as they are now</td></tr>
+</table></div>
+
+<h2 id="wrong">When something goes wrong</h2>
+<ul>
+  <li><b>The game does not install it.</b> Read the red line. "Unexpected token (line 7)" often means a missing comma or quote in line 7, or just before it.</li>
+  <li><b>It is installed, but something does nothing.</b> Choose the mod in the MODS screen. The orange lines tell you which names or numbers the game did not understand, and what you may have meant.</li>
+  <li><b>It stops while you fly.</b> The game stops a script that makes a mistake or gets stuck, and flies on without it. The MODS screen shows why, with the line.</li>
+  <li><b>You do not know what your script is doing.</b> Show it: <code>game.say("speed " + game.speed)</code></li>
+  <li><b>The game itself will not start any more.</b> Add <code>#no-mods</code> to the end of its address and reload. All mods are then switched off.</li>
+</ul>
+
+<h2 id="safe">Is it safe to install mods?</h2>
+<p>Yes. The code of a mod runs in a closed box. It cannot read your files, see other websites, use the internet or touch your saved games. All it can do is ask the game for the things on this page, and the game checks every request. The worst thing a bad mod can do is spoil a flight. Then switch it off.</p>
+<p>Mods are plain text files that end in <code>.mod.txt</code>, so a double-click only opens them in a text editor. Be careful with anything else that calls itself a mod.</p>
+<p>Want to share yours? Just send the file.</p>
+
+</main>
+<script>
+/* A COPY and a SAVE AS FILE button above every complete mod. */
+for (const pre of document.querySelectorAll("pre[data-mod]")) {
+  const bar = document.createElement("div"), make = (label, go) => { const b = document.createElement("button"); b.type = "button"; b.textContent = label; b.onclick = () => go(b); bar.append(b); };
+  const say = (b, words) => { const before = b.textContent; b.textContent = words; setTimeout(() => { b.textContent = before; }, 1600); };
+  make("COPY", async b => {
+    try { await navigator.clipboard.writeText(pre.textContent); say(b, "COPIED"); }
+    catch { getSelection().selectAllChildren(pre); say(b, "PRESS CTRL + C"); }
+  });
+  make("SAVE AS FILE", b => {
+    const a = document.createElement("a"), url = URL.createObjectURL(new Blob([pre.textContent], { type: "text/plain" }));
+    a.href = url; a.download = pre.dataset.mod + ".mod.txt"; a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000); say(b, "SAVED");
+  });
+  pre.before(bar);
+}
+</script>
+</body>
+</html>

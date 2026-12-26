@@ -2,16 +2,18 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
 <title>DONUT RUN</title>
 <style>
-  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-  body { display: grid; place-items: center; }
-  canvas { display: block; }
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; overscroll-behavior: none; touch-action: none; }
+  body { display: grid; place-items: center; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+  canvas { display: block; touch-action: none; }
 </style>
 </head>
 <body>
-<canvas id="screen" aria-label="DONUT RUN, a keyboard-controlled 3D space game drawn with text symbols"></canvas>
+<canvas id="screen" aria-label="DONUT RUN, a 3D space game drawn with text symbols, played with mouse and keyboard or on a phone"></canvas>
 <script>
 "use strict";
 /* =====================================================================
@@ -31,8 +33,11 @@
    World directions: x = right, y = up, z = forward (away from you).
    The ship always sits at z = 0 and the world moves towards it.
 
-   This first part holds the shared text screen and the CLASSIC mode.
-   The second <script> further down holds STATION, the free-flight mode.
+   This first part holds the shared text screen, the CLASSIC mode, the menu
+   and the touch controls for phones. Further down, each in its own <script>:
+     STATION   the free-flight mode
+     MODS      small files, written by anyone, that change the game
+     EXAMPLES  the mods that come with the game
    ===================================================================== */
 
 /* ---------- Settings: change these to tune the game ---------- */
@@ -48,13 +53,21 @@ const CFG = {
   bulletForgiveness: 0.4, // extra reach for bullets
   donutR: 2.5, donutr: 0.75,      // ring radius, tube radius
   spawnZ: 90,
-  points: { shoot: 100, thread: 500, spareCrystal: 50 },
+  shootPoints: 100, threadPoints: 500, crystalPoints: 50,
+};
+/* How far a mod may change them: lowest, highest (true = whole numbers only). */
+const CFG_LIMITS = {
+  shields: [1, 9, true], safeTime: [0.2, 10], shipSpeedX: [2, 40], shipSpeedY: [2, 40], shipRadius: [0.1, 1.5],
+  startSpeed: [5, 80], topSpeed: [5, 100], startGap: [0.25, 5], endGap: [0.2, 5],
+  fireDelay: [0.03, 2], bulletSpeed: [20, 200], bulletForgiveness: [0, 3],
+  shootPoints: [0, 100000, true], threadPoints: [0, 100000, true], crystalPoints: [0, 100000, true],
 };
 
-const RAMP = ".,-~:;=!*#$@";     // dark -> bright, exactly as in donut.c
+let RAMP = ".,-~:;=!*#$@";       // dark -> bright, exactly as in donut.c: always 12 symbols
 
 const WHITE = 0, GREEN = 1, PINK = 2, DOUGH = 3, YELLOW = 4, RED = 5, CYAN = 6, GREY = 7, ORANGE = 8,
   PURPLE = 9, BLUE = 10, LIME = 11, BROWN = 12, TEAL = 13, STEEL = 14;
+const COLOR_NAMES = ["white", "green", "pink", "dough", "yellow", "red", "cyan", "grey", "orange", "purple", "blue", "lime", "brown", "teal", "steel"];
 const PALETTE = [[236,236,236],[93,255,143],[255,122,200],[226,170,98],[255,225,77],[255,90,77],[92,225,255],[138,147,168],[255,154,61],
   [196,140,255],[96,150,255],[196,240,80],[190,118,62],[70,205,185],[128,140,165]];
 const SHADES = 6;                // brightness steps for each colour
@@ -74,11 +87,13 @@ let cols, rows, cellW, cellH, zoom;
 let cellChar, cellColor, cellShade, cellDepth;
 let atlas;                       // every symbol pre-drawn in every colour
 let mono = false;
+let touching = matchMedia("(hover: none) and (pointer: coarse)").matches;    // a phone or tablet: bigger letters, buttons on the screen
 
 function resize() {
   const dpr = window.devicePixelRatio || 1;
   const w = Math.max(320, innerWidth) * dpr, h = Math.max(240, innerHeight) * dpr;
   cellH = Math.max(6, Math.floor(Math.min(h / 54, w / 112 / CELL_SHAPE)));
+  if (touching) cellH = Math.max(cellH, Math.floor(Math.min(10 * dpr, h / 36)));
   cellW = Math.max(3, Math.round(cellH * CELL_SHAPE));
   cols = Math.floor(w / cellW);
   rows = Math.floor(h / cellH);
@@ -98,7 +113,11 @@ function resize() {
 /* ---------- Drawing the grid with the graphics card ---------- */
 let cellData, cellBytes;         // one number per cell: red, green, blue, symbol
 const INK = new Uint32Array(PALETTE.length * SHADES);
-PALETTE.forEach((rgb, c) => { for (let s = 0; s < SHADES; s++) { const k = 0.34 + 0.66 * s / (SHADES - 1); INK[c * SHADES + s] = Math.round(rgb[0] * k) | Math.round(rgb[1] * k) << 8 | Math.round(rgb[2] * k) << 16; } });
+function mixInk() {
+  PALETTE.forEach((rgb, c) => { for (let s = 0; s < SHADES; s++) { const k = 0.34 + 0.66 * s / (SHADES - 1); INK[c * SHADES + s] = Math.round(rgb[0] * k) | Math.round(rgb[1] * k) << 8 | Math.round(rgb[2] * k) << 16; } });
+}
+mixInk();
+function repaint() { mixInk(); if (!gl) buildAtlas(); }      // after a mod changed PALETTE
 let glSpots;
 function startGL() {
   const shader = (type, code) => { const s = gl.createShader(type); gl.shaderSource(s, code); gl.compileShader(s); return s; };
@@ -182,6 +201,7 @@ function buildAtlas() {
 function clearScreen() {
   cellChar.fill(0);
   cellDepth.fill(0);             // we store 1/distance, so 0 = infinitely far
+  spots = [];
 }
 
 function present() {
@@ -234,6 +254,21 @@ function bigText(y, word, color, glyph) {
   clearBox(x0 - 2, y - 1, width + 4, 7);
   [...word].forEach((letter, n) => (FONT[letter] || FONT[" "]).forEach((line, r) =>
     [...line].forEach((dot, c) => { if (dot === "#") text(x0 + n * 12 + c * 2, y + r, glyph + glyph, color); })));
+}
+
+/* ---------- Buttons, for the mouse and for fingers ---------- */
+let spots = [];                  // everything that can be clicked, listed again while each frame is drawn
+const cellAt = e => { const box = canvas.getBoundingClientRect(); return [(e.clientX - box.left) / box.width * cols, (e.clientY - box.top) / box.height * rows]; };
+function spotAt(e, slack = 0) {
+  const [x, y] = cellAt(e);
+  return spots.find(s => x >= s.x - slack && x < s.x + s.w + slack && y >= s.y - slack / 2 && y < s.y + s.h + slack / 2);
+}
+/* With `hold` (the name of a key) that key stays down while the button is touched. */
+function button(x, y, w, h, label, go, { color = WHITE, hold = "" } = {}) {
+  x = Math.round(x); y = Math.round(y);
+  for (let r = 0; r < h; r++) text(x, y + r, h > 1 && (r === 0 || r === h - 1) ? "+" + "-".repeat(w - 2) + "+" : "|" + " ".repeat(w - 2) + "|", color, 2);
+  text(x + (w - label.length) / 2, y + (h >> 1), label, color);
+  spots.push({ x, y, w, h, go, hold });
 }
 
 /* =====================================================================
@@ -371,7 +406,27 @@ function makeCrystal() {
   for (let i = 0; i < 4; i++) { const a = 2 + i, b = 2 + (i + 1) % 4; f.push([0,a,b,CYAN],[1,a,b,CYAN]); }
   return { v, n: null, f };
 }
-function makeShip() {
+function makeBlob(rx, ry, rz, paint, around = 14, along = 9) {      // a stretched ball
+  const v = [], n = [], f = [];
+  for (let i = 0; i <= along; i++) for (let j = 0; j < around; j++) {
+    const a = i / along * Math.PI, b = j / around * Math.PI * 2;
+    const x = Math.sin(a) * Math.cos(b), y = Math.sin(a) * Math.sin(b), z = -Math.cos(a);
+    v.push(x * rx, y * ry, z * rz);
+    n.push(...normalize([x / rx, y / ry, z / rz]));
+  }
+  for (let i = 0; i < along; i++) for (let j = 0; j < around; j++) {
+    const j2 = (j + 1) % around, a = i*around + j, b = i*around + j2, c = a + around, d = b + around;
+    const color = typeof paint === "function" ? paint(i, j, along, around) : paint;
+    f.push([a, b, d, color], [a, d, c, color]);
+  }
+  return { v, n, f };
+}
+function makeFan(points, color) {                                    // a flat sheet
+  const f = [];
+  for (let i = 1; i < points.length - 1; i++) f.push([0, i, i + 1, color]);
+  return { v: points.flat(), n: null, f };
+}
+function makeShip(main = GREEN, trim = WHITE) {
   const v = [
     0, 0, 1.6,            // 0 nose
     0, 0.38, -0.6,        // 1 cabin top
@@ -386,13 +441,15 @@ function makeShip() {
     -1.1, -0.18, -0.4, 1.1, -0.18, -0.4,  // 10, 11 fin fronts
   ];
   const f = [
-    [0,1,2,GREEN],[0,1,3,GREEN],[0,2,3,GREEN],[1,2,3,GREY],
-    [6,4,2,GREEN],[7,5,3,GREEN],[4,8,10,WHITE],[5,9,11,WHITE],
+    [0,1,2,main],[0,1,3,main],[0,2,3,main],[1,2,3,GREY],
+    [6,4,2,main],[7,5,3,main],[4,8,10,trim],[5,9,11,trim],
   ];
   return { v, n: null, f };
 }
 const DONUT = makeDonut(CFG.donutR, CFG.donutr);
-const CUBE = makeCube(), CRYSTAL = makeCrystal(), SHIP = makeShip();
+const CUBE = makeCube(), CRYSTAL = makeCrystal();
+/* A model is a set of meshes plus thin lines. Mods can replace this one. */
+let SHIP = { meshes: [makeShip()], lines: [], scale: 0.78 };
 
 /* =====================================================================
    SOUND: every effect is generated, there are no audio files
@@ -446,11 +503,19 @@ const SFX = {
 const rand = (a, b) => a + Math.random() * (b - a);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-let best = 0;
-try { best = Number(localStorage.getItem("donut-run-best")) || 0; } catch {}
-function saveBest() { try { localStorage.setItem("donut-run-best", String(best)); } catch {} }
+/* Values that come from a mod are never trusted, only used after these. */
+const safeNumber = (v, lo, hi, other) => typeof v === "number" && isFinite(v) ? clamp(v, lo, hi) : other;
+const safeText = (v, most) => (v === null || v === undefined ? "" : String(v)).replace(/[^ -~]/g, "?").slice(0, most);
+const safeColor = (v, other) => { const i = COLOR_NAMES.indexOf(String(v).toLowerCase().replace("gray", "grey")); return i < 0 ? other : i; };
+const owns = (thing, name) => Object.prototype.hasOwnProperty.call(thing, name);
 
-let mode = "title";              // title | play | pause | over
+/* The best score. While mods change the rules, a separate one is kept. */
+let best = 0, bestKey = "donut-run-best";
+function loadBest(key) { bestKey = key; best = 0; try { best = Number(localStorage.getItem(key)) || 0; } catch {} }
+function saveBest() { if (best) try { localStorage.setItem(bestKey, String(best)); } catch {} }
+loadBest("donut-run-best");
+
+let mode = "title";              // title | mods | play | pause | over
 let clock = 0;
 let ship, things, bullets, sparks, popups, score, shields, elapsed, nextWave, sinceCrystal, fireWait, safe, shake, aimZ, newBest, wavesSent;
 
@@ -533,7 +598,7 @@ function hurt() {
   SFX.hurt();
   burst(ship.x, ship.y, 0, [ORANGE, YELLOW, RED], 26, 7);
   if (shields <= 0) {
-    mode = "over"; bullets = [];
+    mode = "over"; overAt = performance.now(); dropFingers(); bullets = [];
     burst(ship.x, ship.y, 0, [GREEN, WHITE, ORANGE], 90, 11);
     SFX.over(); saveBest();
   }
@@ -548,7 +613,7 @@ function step(dt) {
     s.z -= speed * dt;
     if (s.z < -5) { s.z += 105; s.x = rand(-45, 45); s.y = rand(-28, 28); }
   }
-  if (mode === "title") return;
+  if (mode === "title" || mode === "mods") return;
 
   if (playing) {
     elapsed += dt; sinceCrystal += dt;
@@ -598,9 +663,9 @@ function step(dt) {
       if (t.gone || b.gone || Math.abs(t.z - b.z) > 4) continue;
       if (t.kind === "donut" && distanceToDonut(t, b.x, b.y, b.z) < CFG.bulletForgiveness) {
         b.gone = t.gone = true;
-        addScore(CFG.points.shoot);
+        addScore(CFG.shootPoints);
         burst(t.x, t.y, t.z, [PINK, DOUGH, YELLOW], 46, 9);
-        popup(t.x, t.y, t.z, "+" + CFG.points.shoot, YELLOW);
+        popup(t.x, t.y, t.z, "+" + CFG.shootPoints, YELLOW);
         SFX.boom();
       } else if (t.kind === "cube" && distanceToCube(t, b.x, b.y, b.z) < 0.1) {
         b.gone = true;
@@ -628,7 +693,7 @@ function touchShip(t) {
       SFX.crystal();
       burst(t.x, t.y, t.z, [CYAN, WHITE], 18, 6);
       if (shields < CFG.shields) { shields++; popup(ship.x, ship.y + 1, 0, "SHIELD +1", CYAN); }
-      else { addScore(CFG.points.spareCrystal); popup(ship.x, ship.y + 1, 0, "+" + CFG.points.spareCrystal, CYAN); }
+      else { addScore(CFG.crystalPoints); popup(ship.x, ship.y + 1, 0, "+" + CFG.crystalPoints, CYAN); }
     }
     return;
   }
@@ -647,8 +712,8 @@ function touchShip(t) {
   const side = Math.sign(c);
   if (t.side && side && side !== t.side && Math.hypot(a, b) < CFG.donutR - CFG.donutr) {
     t.threaded = true;
-    addScore(CFG.points.thread);
-    popup(ship.x, ship.y + 1, 0, "THREADED! +" + CFG.points.thread, PINK);
+    addScore(CFG.threadPoints);
+    popup(ship.x, ship.y + 1, 0, "THREADED! +" + CFG.threadPoints, PINK);
     burst(ship.x, ship.y, 1, [PINK, YELLOW, CYAN], 24, 7);
     SFX.thread();
   }
@@ -682,7 +747,11 @@ function drawWorld() {
 
   if (mode !== "over" && !(safe > 0 && Math.floor(clock * 14) % 2)) {
     const tilt = mul(rotZ(-ship.vx * 0.05), rotX(-ship.vy * 0.035));
-    drawMesh(SHIP, ship.x, ship.y, 0, tilt, 0.78);
+    for (const mesh of SHIP.meshes) drawMesh(mesh, ship.x, ship.y, 0, tilt, SHIP.scale);
+    for (const l of SHIP.lines) for (let k = 0; k <= 24; k++) {       // thin lines: a row of symbols
+      const [x, y, z] = l.a.map((v, i) => (v + (l.b[i] - v) * k / 24) * SHIP.scale);
+      plot(ship.x + tilt[0]*x + tilt[1]*y + tilt[2]*z, ship.y + tilt[3]*x + tilt[4]*y + tilt[5]*z, tilt[6]*x + tilt[7]*y + tilt[8]*z, "#", l.color, 4);
+    }
     for (let k = 0; k < 7; k++) {
       const back = rand(0.9, 1.9);
       plot(ship.x + rand(-0.16, 0.16), ship.y + rand(-0.05, 0.12), -back, "*#+"[k % 3], back < 1.3 ? YELLOW : ORANGE, 5);
@@ -722,6 +791,7 @@ function drawHud() {
   const speed = "SPEED " + Math.round(worldSpeed() * 10);
   text(cols - speed.length - 2, 2, speed, GREY, 4);
   if (muted) text(cols - 11, rows - 2, "SOUND OFF", GREY, 4);
+  if (touching && mode === "play") { button(cols / 2 - 6, 0, 12, 3, "PAUSE", pause, { color: GREY }); drawThumb(); }
   for (const p of popups) {
     const s = project(p.x, p.y, Math.max(-2, p.z));
     if (s) text(s[0] - p.str.length / 2, s[1], p.str, p.color, clamp(Math.floor(p.life * 8), 1, 5));
@@ -738,11 +808,24 @@ const CONTROLS = [
   ["ARROWS / WASD  steer        HOLD SPACE  shoot", WHITE],
   ["P  pause     M  mute     C  colour / classic", GREY, 4],
 ];
+const TOUCH_CONTROLS = [
+  ["LEFT THUMB  drag to steer", WHITE],
+  ["RIGHT THUMB  hold to shoot", WHITE],
+];
 
 function drawTitle() {
   drawStars();
   cam.x = 0; cam.y = 0;
-  drawMesh(DONUT, 0, 0.15, 1.6, mul(rotX(clock * 0.8), mul(rotZ(clock * 0.45), rotY(clock * 0.35))), 0.66);
+  const spinning = mul(rotX(clock * 0.8), mul(rotZ(clock * 0.45), rotY(clock * 0.35)));
+  if (touching) {                                                    // on a phone: big buttons beside the donut
+    drawMesh(DONUT, -2.7, -0.75, 1.6, spinning, 0.6);
+    bigText(3, "DONUT RUN", PINK, "@");
+    const list = menuItems(), h = Math.floor((rows - 13) / Math.max(4, list.length)), w = Math.min(44, Math.floor(cols * 0.42));
+    list.forEach((it, i) => button(cols * 0.54, 10 + i * h, w, h - (h > 5 ? 1 : 0), it.label, it.go, { color: i ? WHITE : GREEN }));
+    centered(rows - 2, "LEFT THUMB steers     RIGHT THUMB shoots     TILT for speed and roll", GREY, 4);
+    return;
+  }
+  drawMesh(DONUT, 0, 0.15, 1.6, spinning, 0.66);
   bigText(3, "DONUT RUN", PINK, "@");
   const items = menuItems(), pick = items[menuPick] || items[0];
   const y = rows - 13;
@@ -765,37 +848,46 @@ function menuItems() {
   const saved = Station.saved();
   const flight = [["MOUSE  steer       LEFT CLICK  shoot       RIGHT CLICK  laser", WHITE], ["W / S  speed       A / D  roll       SHIFT  boost       TAB  map", WHITE]];
   const items = [
-    { label: "CLASSIC", about: best ? "QUICK RUNS FOR A HIGH SCORE - BEST " + best : "QUICK RUNS FOR A HIGH SCORE", help: CONTROLS,
-      go() { newGame(); mode = "play"; SFX.start(); } },
+    { label: "CLASSIC", about: best ? "QUICK RUNS FOR A HIGH SCORE - BEST " + best + (Mods.fair() ? "" : " WITH MODS") : "QUICK RUNS FOR A HIGH SCORE", help: CONTROLS,
+      go() { if (!Mods.busy()) playClassic(); } },
     { label: saved ? "STATION - CONTINUE" : "STATION", about: "BUGS HAVE TAKEN OVER THE STATION. CLEAR THEM OUT.", help: flight,
-      go() { Station.start(false); } },
+      go() { if (!Mods.busy()) Station.start(false); } },
   ];
   if (saved) items.push({ label: eraseAsked ? "CHOOSE AGAIN TO ERASE PROGRESS" : "STATION - START AGAIN", about: "START STATION FROM THE BEGINNING", help: flight,
     go() { if (!eraseAsked) { eraseAsked = true; return; } eraseAsked = false; Station.start(true); } });
+  const on = Mods.count();
+  items.push({ label: "MODS" + (on ? " - " + on + " ON" : ""), about: "SMALL FILES THAT CHANGE THE GAME. INSTALL SOME OR MAKE YOUR OWN.",
+    help: [["Switch mods on and off, install new ones, or save one to learn from it", WHITE], ["Mods cannot read your files or use the internet", GREY, 4]], go: Mods.open });
   return items;
 }
 function moveMenu(to) { const n = menuItems().length; to = (to + n) % n; if (to !== menuPick) { menuPick = to; eraseAsked = false; } }
-function goToMenu() { mode = "title"; inStation = false; eraseAsked = false; menuPick = Math.min(menuPick, menuItems().length - 1); }
+let menuAt = -1e9, overAt = 0;   // when the menu opened, when the last Classic run ended
+function goToMenu() { saveBest(); mode = "title"; inStation = false; eraseAsked = false; menuAt = performance.now(); menuPick = Math.min(menuPick, menuItems().length - 1); }
 function menuRowAt(e) {
-  const box = canvas.getBoundingClientRect();
-  const row = Math.floor((e.clientY - box.top) / box.height * rows) - menuTop, col = (e.clientX - box.left) / box.width * cols;
-  return row >= 0 && row < menuItems().length && Math.abs(col - cols / 2) < 24 ? row : -1;
+  const [col, line] = cellAt(e), row = Math.floor(line) - menuTop;
+  return !touching && row >= 0 && row < menuItems().length && Math.abs(col - cols / 2) < 24 ? row : -1;
 }
 addEventListener("mousemove", e => {
-  if (inStation || mode !== "title") { canvas.style.cursor = "default"; return; }
-  const row = menuRowAt(e);
-  canvas.style.cursor = row >= 0 ? "pointer" : "default";
+  if (inStation) { canvas.style.cursor = "default"; return; }
+  const row = mode === "title" ? menuRowAt(e) : -1;
+  canvas.style.cursor = row >= 0 || spotAt(e) ? "pointer" : "default";
   if (row >= 0) moveMenu(row);
 });
 canvas.addEventListener("click", e => {
-  if (inStation || mode !== "title") return;
+  if (upright()) { fillScreen(); return; }
+  if (inStation || performance.now() - menuAt < 300) return;         // the click that opened the menu must not also press something in it
   wakeAudio();
-  const row = menuRowAt(e);
-  if (row >= 0) { moveMenu(row); menuItems()[row].go(); }
+  const spot = spotAt(e), row = mode === "title" ? menuRowAt(e) : -1;
+  if (spot) spot.go();
+  else if (row >= 0) { moveMenu(row); menuItems()[row].go(); }
+  else if (touching && mode === "pause") { mode = "play"; }
+  else if (touching && mode === "over" && performance.now() - overAt > 800) playClassic();
 });
+function playClassic() { newGame(); mode = "play"; spots = []; SFX.start(); fillScreen(); }
 function render(dt) {
   clearScreen();
-  if (mode === "title") { drawTitle(); present(); return; }
+  if (mode === "title") { drawTitle(); Mods.drawDrop(); present(); return; }
+  if (mode === "mods") { Mods.draw(); Mods.drawDrop(); present(); return; }
 
   cam.x += (ship.x * 0.7 - cam.x) * Math.min(1, 9 * dt);
   cam.y += (ship.y * 0.7 + 1.5 - cam.y) * Math.min(1, 9 * dt);
@@ -809,7 +901,8 @@ function render(dt) {
   if (mode === "play" && elapsed < 7) centered(5, "AIM THE [ + ] AT THE RING TO SHOOT IT, OR THROUGH THE HOLE TO THREAD IT", WHITE, 4);
   if (mode === "pause") {
     bigText(Math.floor(rows / 2) - 8, "PAUSED", YELLOW, "#");
-    panel(Math.floor(rows / 2) + 2, [["P  continue        Q  menu", GREEN], ["", WHITE], ...CONTROLS]);
+    panel(Math.floor(rows / 2) + 2, touching ? [["TAP  continue", GREEN], ["", WHITE], ...TOUCH_CONTROLS] : [["P  continue        Q  menu", GREEN], ["", WHITE], ...CONTROLS]);
+    if (touching) { button(cols / 2 - 19, rows - 6, 18, 5, "MENU", goToMenu); button(cols / 2 + 1, rows - 6, 18, 5, muted ? "SOUND: OFF" : "SOUND: ON", toggleSound); }
   }
   if (mode === "over") {
     bigText(Math.floor(rows / 2) - 10, "GAME OVER", RED, "#");
@@ -819,9 +912,9 @@ function render(dt) {
       [newBest ? "*** NEW BEST! ***" : "BEST  " + best, newBest ? YELLOW : GREY],
       [`You flew for ${mins}:${secs}`, GREY, 4],
       ["", WHITE],
-      ["PRESS ENTER TO FLY AGAIN", GREEN],
-      ["Q  menu", GREY, 4],
+      ...(touching ? [["TAP TO FLY AGAIN", GREEN]] : [["PRESS ENTER TO FLY AGAIN", GREEN], ["Q  menu", GREY, 4]]),
     ]);
+    if (touching) button(cols / 2 - 9, rows - 6, 18, 5, "MENU", goToMenu);
   }
   present();
 }
@@ -839,33 +932,146 @@ function refreshHeld() {
   for (const k in held) held[k] = 0;
   for (const code of keysDown) held[KEYS[code]] = 1;
 }
-function pause() { if (mode === "play") { mode = "pause"; keysDown.clear(); refreshHeld(); } }
+function pause() { if (mode === "play") { mode = "pause"; dropFingers(); keysDown.clear(); refreshHeld(); } }
 
 addEventListener("keydown", e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;        // leave browser shortcuts alone
   wakeAudio();
   if (inStation) {
     if (Station.keyDown(e)) return;
+  } else if (mode === "mods") {
+    if (Mods.keyDown(e)) return;
   } else if (mode === "title" && ["ArrowUp", "ArrowDown", "KeyW", "KeyS"].includes(e.code)) {
     moveMenu(menuPick + (e.code === "ArrowUp" || e.code === "KeyW" ? -1 : 1)); e.preventDefault(); return;
   } else if (KEYS[e.code]) { keysDown.add(e.code); refreshHeld(); e.preventDefault(); return; }
   if (e.repeat) return;
   if (e.code === "Enter" || e.code === "NumpadEnter") {
     if (mode === "title") menuItems()[menuPick].go();
-    else if (mode === "over") { newGame(); mode = "play"; SFX.start(); }
+    else if (mode === "over") playClassic();
   } else if (e.code === "KeyQ") {
     if (mode === "pause" || mode === "over") goToMenu();
   } else if (e.code === "KeyP" && !inStation) {
     if (mode === "pause") mode = "play"; else pause();
-  } else if (e.code === "KeyM") {
-    muted = !muted;
-    if (master) master.gain.value = muted ? 0 : 0.22;
-  } else if (e.code === "KeyC") mono = !mono;
+  } else if (e.code === "KeyM") toggleSound();
+  else if (e.code === "KeyC") mono = !mono;
 });
+function toggleSound() { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.22; }
 addEventListener("keyup", e => { Station.keyUp(e); if (keysDown.delete(e.code)) refreshHeld(); });
 addEventListener("blur", pause);
 document.addEventListener("visibilitychange", () => { if (document.hidden) pause(); });
 addEventListener("resize", resize);
+
+/* =====================================================================
+   PHONES: fingers and tilting
+     left half of the screen    drag to steer
+     right half                 tap to shoot, hold for the laser
+     tilting the phone          forward / back = speed, left / right = roll
+   ===================================================================== */
+const flying = () => inStation ? Station.flying() : mode === "play";
+const fingers = new Map();       // every finger on the screen, and what it is doing
+const thumb = { x: 0, y: 0, from: null, to: null };                  // the steering thumb: how far it moved, -1 to 1
+const REACH = 55;                // how far to drag for the sharpest turn, in screen points
+
+function steer(x, y) {
+  thumb.x = x; thumb.y = y;
+  if (!inStation) { held.right = Math.max(0, x); held.left = Math.max(0, -x); held.down = Math.max(0, y); held.up = Math.max(0, -y); }
+}
+function trigger(on) { if (inStation) Station.trigger(on); else held.fire = on ? 1 : 0; }
+function fingerDown(t) {
+  const spot = spotAt(t, 1);
+  if (spot) { fingers.set(t.identifier, { spot }); if (spot.hold) Station.hold(spot.hold, true); else spot.go(); return; }
+  if (t.clientX >= innerWidth / 2) { fingers.set(t.identifier, { attack: true }); trigger(true); return; }
+  if ([...fingers.values()].some(f => f.steer)) return;
+  fingers.set(t.identifier, { steer: true, x: t.clientX, y: t.clientY });
+  thumb.from = thumb.to = cellAt(t);
+}
+function fingerMove(t) {
+  const f = fingers.get(t.identifier);
+  if (!f || !f.steer) return;
+  const far = Math.hypot(t.clientX - f.x, t.clientY - f.y);
+  if (far > REACH) { f.x += (t.clientX - f.x) * (1 - REACH / far); f.y += (t.clientY - f.y) * (1 - REACH / far); }     // the stick follows a long drag
+  thumb.from = cellAt({ clientX: f.x, clientY: f.y }); thumb.to = cellAt(t);
+  steer((t.clientX - f.x) / REACH, (t.clientY - f.y) / REACH);
+}
+function fingerUp(t) {
+  const f = fingers.get(t.identifier);
+  if (!f) return;
+  fingers.delete(t.identifier);
+  if (f.steer) { steer(0, 0); thumb.from = null; }
+  if (f.attack && ![...fingers.values()].some(o => o.attack)) trigger(false);
+  if (f.spot && f.spot.hold) Station.hold(f.spot.hold, false);
+}
+function dropFingers() { for (const identifier of [...fingers.keys()]) fingerUp({ identifier }); }
+
+/* While flying we handle every finger ourselves. In menus the browser turns taps into clicks. */
+canvas.addEventListener("touchstart", e => { wakeAudio(); if (!flying()) return; e.preventDefault(); for (const t of e.changedTouches) fingerDown(t); }, { passive: false });
+canvas.addEventListener("touchmove", e => {
+  if (!flying()) return;
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (!fingers.has(t.identifier) && t.clientX < innerWidth / 2 && !spotAt(t, 1)) fingerDown(t);      // a thumb that was already there when the flight began
+    fingerMove(t);
+  }
+}, { passive: false });
+for (const end of ["touchend", "touchcancel"]) addEventListener(end, e => { wakeAudio(); for (const t of e.changedTouches) fingerUp(t); });
+/* Computers with a touch screen: use whichever was touched last, the screen or the mouse. */
+addEventListener("pointerdown", e => { const now = e.pointerType === "touch"; if (now !== touching) { touching = now; resize(); } }, true);
+
+/* The stick under the steering thumb. */
+function drawThumb() {
+  if (!thumb.from) return;
+  const box = canvas.getBoundingClientRect(), rx = REACH / box.width * cols, ry = REACH / box.height * rows;
+  for (let i = 0; i < 20; i++) { const a = i / 20 * Math.PI * 2; text(thumb.from[0] + Math.cos(a) * rx - 0.5, thumb.from[1] + Math.sin(a) * ry - 0.5, "o", GREEN, 2); }
+  text(thumb.to[0] - 1.5, thumb.to[1] - 0.5, "(@)", GREEN);
+}
+
+/* The tilt sensor tells how the phone is turned. We only need which way is
+   "up" for it, and from that how far it leans. The way you hold it when a
+   flight starts or continues counts as the middle. */
+const tilt = { push: 0, roll: 0, zero: null, seen: -1e9, asked: false };
+function feelTilt(e) {
+  if (!touching || e.beta === null || e.gamma === null) return;
+  const b = e.beta * Math.PI / 180, g = e.gamma * Math.PI / 180, turned = screen.orientation ? screen.orientation.angle : window.orientation || 0, a = turned * Math.PI / 180;
+  const ux = -Math.cos(b) * Math.sin(g), uy = Math.sin(b), uz = Math.cos(b) * Math.cos(g);          // "up", as the phone sees it
+  const right = ux * Math.cos(a) - uy * Math.sin(a), up = ux * Math.sin(a) + uy * Math.cos(a);        // the same, as the picture on it sees it
+  const lean = Math.asin(clamp(-right, -1, 1)) * 180 / Math.PI, nod = Math.atan2(uz, up) * 180 / Math.PI;
+  if (!tilt.zero) tilt.zero = { lean, nod };
+  const from = (now, middle) => ((now - middle + 540) % 360) - 180;
+  const ease = v => Math.sign(v) * clamp((Math.abs(v) - 7) / 16, 0, 1);                                 // nothing below 7 degrees, everything at 23
+  const dl = from(lean, tilt.zero.lean), dn = from(nod, tilt.zero.nod);
+  tilt.roll += (ease(dl) - tilt.roll) * 0.4; tilt.push += (ease(dn) - tilt.push) * 0.4;
+  if (Math.abs(dl) < 7) tilt.zero.lean += dl * 0.001; if (Math.abs(dn) < 7) tilt.zero.nod += dn * 0.001;   // follow slow changes in how it is held
+  tilt.seen = performance.now();
+}
+const listenToTilt = () => { removeEventListener("deviceorientation", feelTilt); addEventListener("deviceorientation", feelTilt); };
+listenToTilt();
+/* iPhones (and some other phones) ask the player first, and only right after a tap. */
+function askTilt() {
+  tilt.zero = null; tilt.push = tilt.roll = 0;
+  const sensor = window.DeviceOrientationEvent;
+  if (!touching || tilt.asked || !sensor || !sensor.requestPermission) return;
+  tilt.asked = true;
+  sensor.requestPermission().then(listenToTilt).catch(() => { tilt.asked = false; });
+}
+/* Fill the screen and turn the picture sideways, even if the phone's rotation
+   lock is on. Only Android allows that. Apple's devices keep their own bars. */
+const isApple = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);      // iPads call themselves a Mac
+function fillScreen() {
+  const page = document.documentElement;
+  if (!touching || isApple() || !page.requestFullscreen) return;
+  try { Promise.resolve(document.fullscreenElement || page.requestFullscreen({ navigationUI: "hide" })).then(() => screen.orientation.lock("landscape")).catch(() => {}); } catch {}
+}
+const upright = () => touching && cols < 100 && innerHeight > innerWidth;
+function askToTurn() {
+  pause(); Station.pause();
+  clearScreen();
+  const y = Math.floor(rows / 2);
+  bigText(y - 8, "TURN", PINK, "@");
+  centered(y + 2, "HOLD YOUR PHONE SIDEWAYS TO PLAY", WHITE);
+  centered(y + 5, "Does the picture not turn?", GREY, 4);
+  centered(y + 7, isApple() ? "Switch off the rotation lock of your phone" : "TAP THE SCREEN", isApple() ? WHITE : GREEN);
+  present();
+}
 
 /* =====================================================================
    MAIN LOOP: fixed small steps, so it plays the same on any screen
@@ -875,6 +1081,7 @@ let last = performance.now(), owed = 0;
 function frame(now) {
   const dt = Math.min(0.05, Math.max(0, (now - last) / 1000));
   last = now;
+  if (upright()) { askToTurn(); requestAnimationFrame(frame); return; }
   if (inStation) { clock += dt; Station.frame(dt); requestAnimationFrame(frame); return; }
   if (mode !== "pause") {
     clock += dt; owed += dt;
@@ -912,10 +1119,20 @@ const S = {
   shipRadius: 1.0, shield: 100, shieldUp: 150,
   boostTime: 3, boostTimeUp: 5.5,          // seconds of boost in a full tank
   fireGap: 0.16, fireGapUp: 0.1, bulletSpeed: 125,
+  bullets: 1, bulletHit: 1, bulletSpread: 0.06,    // how many per shot, damage of each, angle between them
   laserTime: 1.2, laserWait: 12,           // seconds the beam lasts, seconds to recharge
   laserHit: 5, laserPulse: 0.1, laserReach: 110,   // damage per pulse (a bullet does 1)
   homing: 1.5,               // how strongly bullets bend towards a target
   donutSize: 1.6, donutReturn: 30,
+};
+/* How far a mod may change them: lowest, highest (true = whole numbers only). */
+const LIMITS = {
+  maxTurn: [0.5, 8], keyTurn: [0.3, 6], rollSpeed: [0, 8],
+  topSpeed: [5, 70], boostTimes: [1, 4], throttleRate: [5, 100],
+  shipRadius: [0.4, 2], shield: [1, 1000], shieldUp: [1, 1000], boostTime: [0.5, 60], boostTimeUp: [0.5, 60],
+  fireGap: [0.04, 2], fireGapUp: [0.04, 2], bulletSpeed: [20, 200], bullets: [1, 9, true], bulletHit: [0, 100], bulletSpread: [0, 0.5],
+  laserTime: [0.1, 10], laserWait: [0, 60], laserHit: [0, 100], laserReach: [5, 300],
+  homing: [0, 10], donutSize: [1, 2.2], donutReturn: [1, 600],
 };
 
 /* ---------- Small vector helpers: a point is [x, y, z] ---------- */
@@ -1177,26 +1394,6 @@ function route(from, to) {
 /* =====================================================================
    SHAPES
    ===================================================================== */
-function makeBlob(rx, ry, rz, paint, around = 14, along = 9) {      // a stretched ball
-  const v = [], n = [], f = [];
-  for (let i = 0; i <= along; i++) for (let j = 0; j < around; j++) {
-    const a = i / along * Math.PI, b = j / around * Math.PI * 2;
-    const x = Math.sin(a) * Math.cos(b), y = Math.sin(a) * Math.sin(b), z = -Math.cos(a);
-    v.push(x * rx, y * ry, z * rz);
-    n.push(...unit([x / rx, y / ry, z / rz]));
-  }
-  for (let i = 0; i < along; i++) for (let j = 0; j < around; j++) {
-    const j2 = (j + 1) % around, a = i*around + j, b = i*around + j2, c = a + around, d = b + around;
-    const color = typeof paint === "function" ? paint(i, j, along, around) : paint;
-    f.push([a, b, d, color], [a, d, c, color]);
-  }
-  return { v, n, f };
-}
-function makeFan(points, color) {                                    // a flat sheet
-  const f = [];
-  for (let i = 1; i < points.length - 1; i++) f.push([0, i, i + 1, color]);
-  return { v: points.flat(), n: null, f };
-}
 const SHAPES = {
   wasp: makeBlob(0.75, 0.75, 1.7, i => i % 3 === 1 ? BROWN : YELLOW), waspHead: makeBlob(0.6, 0.55, 0.55, ORANGE, 8, 5),
   waspWing: s => makeFan([[0, 0.5, 0.6], [s * 2.6, 0.9, 0.9], [s * 2.8, 0.9, -0.4], [s * 0.8, 0.5, -0.5]], WHITE),
@@ -1222,15 +1419,16 @@ const SHAPES = {
 for (const k of ["waspWing", "bossWing"]) SHAPES[k] = [SHAPES[k](-1), SHAPES[k](1)];
 
 /* The five special donuts, plus the plain training ones. */
-const DONUTS = {
-  heal:   { mark: "+", color: GREEN,  text: "SHIELD REPAIRED" },
-  force:  { mark: "#", color: BLUE,   text: "FORCE FIELD - 8 SECONDS" },
-  boost:  { mark: ">", color: YELLOW, text: "FREE BOOST - 6 SECONDS" },
-  triple: { mark: "!", color: RED,    text: "TRIPLE SHOT - 12 SECONDS" },
-  slow:   { mark: "~", color: PURPLE, text: "TIME SLOWED - 6 SECONDS" },
-  train:  { mark: "*", color: WHITE,  text: "" },
+const DONUTS = {                                                     // gives: shield points, or seconds
+  heal:   { mark: "+", color: GREEN,  text: "SHIELD REPAIRED",         gives: { shield: 1000 } },
+  force:  { mark: "#", color: BLUE,   text: "FORCE FIELD - 8 SECONDS", gives: { force: 8 } },
+  boost:  { mark: ">", color: YELLOW, text: "FREE BOOST - 6 SECONDS",  gives: { boost: 6 } },
+  triple: { mark: "!", color: RED,    text: "TRIPLE SHOT - 12 SECONDS", gives: { triple: 12 } },
+  slow:   { mark: "~", color: PURPLE, text: "TIME SLOWED - 6 SECONDS", gives: { slow: 6 } },
+  train:  { mark: "*", color: WHITE,  text: "", gives: {} },
 };
-for (const k in DONUTS) DONUTS[k].mesh = makeDonut(CFG.donutR, CFG.donutr, 32, 12, k === "train" ? PINK : DONUTS[k].color);
+const iceDonuts = () => { for (const k in DONUTS) DONUTS[k].mesh = makeDonut(CFG.donutR, CFG.donutr, 32, 12, k === "train" ? PINK : DONUTS[k].color); };
+iceDonuts();
 
 /* =====================================================================
    GAME STATE
@@ -1238,6 +1436,7 @@ for (const k in DONUTS) DONUTS[k].mesh = makeDonut(CFG.donutR, CFG.donutr, 32, 1
 const SAVE = "donut-run-station";
 let state = "play";              // play | pause | map | dead | win
 let done, gone, boss, player, enemies, donuts, crystals, bullets, shots, bits, power, note, stats, target, picked, lastRoom, entry, clockS, waveWait, deadFor, flashHit, shakeS, trained, radarTick;
+let tags = 0;                    // every bug gets its own number, so that a mod can point at it
 let sensitivity = 1, flipY = false, cockpit = false, bestTime = 0;
 try { const o = JSON.parse(localStorage.getItem(SAVE + "-options")) || {}; sensitivity = o.sensitivity || 1; flipY = !!o.flipY; cockpit = !!o.cockpit; bestTime = o.bestTime || 0; } catch {}
 function saveOptions() { try { localStorage.setItem(SAVE + "-options", JSON.stringify({ sensitivity, flipY, cockpit, bestTime })); } catch {} }
@@ -1261,28 +1460,32 @@ const TRAINING = [[0, 0, -10, 0], [20, 2, 8, 0.8], [-2, 7, 26, -1.4], [-24, -4, 
 
 const START = { p: inRoom("hangar", 0, 0, -33), f: [0, 0, 1] };
 function start(fresh) {
+  applyMods();                   // undo whatever a mod's script changed during the last flight
   const old = fresh ? null : load();
   done = { hangar: false, cargo: false, green: false, reactor: false, ...(old && old.done) };
   gone = new Set(old ? old.gone : []);
   stats = { time: 0, deaths: 0, shots: 0, hits: 0, ...(old && old.stats) };
+  if (!Mods.fair()) stats.modded = true;                  // no best time with mods that change the rules
   lastRoom = old && ROOMS[old.room] ? old.room : "hangar";
   entry = old && old.entry ? old.entry : START;
   boss = { on: false, dead: false, stage: old && old.stage || 1 };
   bullets = []; shots = []; bits = []; note = null; target = null; picked = null; clockS = 0; trained = 0;
   waveWait = 10; flashHit = 0; shakeS = 0; radarTick = 0;
+  bars.clear();
   buildThings();
   spawnPlayer();
   state = "play"; inStation = true;
   save();
   say(done.hangar ? ROOMS[lastRoom].name : "WELCOME ABOARD, PILOT", CYAN);
   SFX.start();
+  Mods.begin(); Mods.tell("onStart");
   grabMouse();
 }
 
 function buildThings() {
   enemies = []; crystals = []; donuts = [];
   const bug = (kind, room, x, y, z, more = {}) => {
-    const e = { kind, room, p: inRoom(room, x, y, z), home: inRoom(room, x, y, z), v: [0, 0, 0], flash: 0, wait: rand(1.5, 3.5), think: 0, aim: [0, 0, 0], seen: false, ...KINDS[kind], ...more };
+    const e = { kind, room, p: inRoom(room, x, y, z), home: inRoom(room, x, y, z), v: [0, 0, 0], flash: 0, wait: rand(1.5, 3.5), think: 0, aim: [0, 0, 0], seen: false, ...KINDS[kind], ...more, tag: ++tags };
     e.m = more.n ? facing(more.n) : facing(randDir());
     if (!e.id || !gone.has(e.id)) enemies.push(e);
   };
@@ -1310,13 +1513,18 @@ function buildThings() {
   ring("heal", inRoom("reactor", -31, 0, -4), 0);     ring("force", inRoom("reactor", 32, 2, 0), 0);     ring("slow", inRoom("reactor", 0, -7, 33), Math.PI / 2);
   ring("heal", inRoom("command", -36, -10, 4), 0);    ring("heal", inRoom("command", 36, 10, 4), 0);
   ring("triple", inRoom("command", 0, 16, 32), 1.57); ring("force", inRoom("command", 0, -16, 4), 0); ring("slow", inRoom("command", 0, 16, -28), 1.57);
+
+  for (const x of extras) for (let i = 0; i < x.count; i++) {        // things that mods add
+    const p = findSpace(x.at ? 1 : x.donut ? 5.8 : KINDS[x.bug].size + 1.5, n => x.at ? add(inRoom(x.room, ...swap(x.at)), randDir(), n * 0.25) : somewhereIn(x.room));
+    if (p && x.donut) ring(x.donut, p, rand(0, 6.3)); else if (p) release(x.bug, p, x.at);
+  }
 }
 
 function spawnPlayer() {
   player = { p: [...entry.p], v: [0, 0, 0], m: facing(entry.f), throttle: 0.45, shield: maxShield(), boost: maxBoost(), yaw: 0, pitch: 0, spin: [0, 0, 0], fire: 0, beam: 0, beamEnd: null, pulse: 0, laser: 0, boosting: false, bump: 0 };
   power = { force: 2.5, boost: 0, triple: 0, slow: 0 };
   eye.m = player.m; eye.x = player.p[0]; eye.y = player.p[1]; eye.z = player.p[2]; eye.back = 7;
-  mouseX = mouseY = 0; keys.clear(); firing = false;
+  mouseX = mouseY = 0; letGo();
 }
 function say(str, color = WHITE, small = "") { note = { str, color, small, life: 3.6 }; }
 
@@ -1360,7 +1568,8 @@ function complete(k) {
   done[k] = true;
   player.shield = maxShield(); player.boost = maxBoost();
   SFX.thread();
-  if (k === "hangar") say("TRAINING COMPLETE - THE DOORS ARE OPEN", GREEN, "PRESS TAB FOR THE STATION MAP");
+  Mods.tell("onMission", roomName(k));
+  if (k === "hangar") say("TRAINING COMPLETE - THE DOORS ARE OPEN", GREEN, touching ? "TAP [MAP] TO SEE THE STATION" : "PRESS TAB FOR THE STATION MAP");
   else {
     say(ROOMS[k].name + " CLEARED!", GREEN, keyCount() === 3 ? "ALL 3 KEYS FOUND - COMMAND IS OPEN" : "YOU GOT: " + MISSIONS[k].reward);
     for (const e of enemies) if (e.room === k && e.kind === "wasp") hitBug(e, 99);
@@ -1377,6 +1586,11 @@ let stickX = 0, stickY = 0;      // pointer position, used if the mouse cannot b
 let firing = false, captured = false, askedAt = 0;
 const keys = new Set();
 const key = (...codes) => codes.some(c => keys.has(c)) ? 1 : 0;
+/* The right thumb on a phone: a tap is one bullet. Holding it longer than
+   0.2 seconds fires the laser, or keeps shooting while the laser recharges. */
+let attack = 0, owedShots = 0;   // seconds the thumb has been down (0 = it is up), taps that still have to become bullets
+function trigger(on) { attack = on ? 1e-6 : 0; if (on) owedShots = Math.min(3, owedShots + 1); }
+function letGo() { keys.clear(); firing = false; attack = owedShots = 0; dropFingers(); spots = []; }
 
 function flyPlayer(dt) {
   const s = player;
@@ -1385,11 +1599,14 @@ function flyPlayer(dt) {
   const use = Math.min(1, 20 * dt), most = S.maxTurn * dt;
   let yaw = clamp(mouseX * use * S.mouse * sensitivity, -most, most), pitch = clamp(mouseY * use * S.mouse * sensitivity, -most, most);
   mouseX *= 1 - use; mouseY *= 1 - use;
-  if (!captured && performance.now() - askedAt > 400) {
+  if (touching) {
+    const soft = v => v * Math.sqrt(Math.abs(v)) * 2.3 * sensitivity * dt;       // gentle in the middle, for aiming
+    yaw += soft(thumb.x); pitch += soft(thumb.y);
+  } else if (!captured && performance.now() - askedAt > 400) {
     const soft = v => Math.abs(v) < 0.08 ? 0 : v;
     yaw += soft(stickX) * 2.2 * dt; pitch += soft(stickY) * 2.2 * dt;
   }
-  const want = [key("ArrowRight") - key("ArrowLeft"), key("ArrowDown") - key("ArrowUp"), key("KeyD") - key("KeyA")];
+  const want = [key("ArrowRight") - key("ArrowLeft"), key("ArrowDown") - key("ArrowUp"), key("KeyD") - key("KeyA") + (touching ? tilt.roll : 0)];
   for (let i = 0; i < 3; i++) s.spin[i] += (want[i] - s.spin[i]) * Math.min(1, 9 * dt);
   yaw += s.spin[0] * S.keyTurn * dt; pitch += s.spin[1] * S.keyTurn * dt;
   if (flipY) pitch = -pitch;
@@ -1404,7 +1621,7 @@ function flyPlayer(dt) {
   }
 
   // 2. Speed
-  s.throttle = clamp(s.throttle + (key("KeyW") - key("KeyS")) * S.throttleRate / S.topSpeed * dt, 0, 1);
+  s.throttle = clamp(s.throttle + (key("KeyW") - key("KeyS") + (touching ? tilt.push : 0)) * S.throttleRate / S.topSpeed * dt, 0, 1);
   s.boosting = !!key("ShiftLeft", "ShiftRight") && (s.boost > 0 || power.boost > 0);
   if (s.boosting && power.boost <= 0) s.boost = Math.max(0, s.boost - dt);
   else if (!key("ShiftLeft", "ShiftRight")) s.boost = Math.min(maxBoost(), s.boost + dt * 0.12);
@@ -1437,11 +1654,11 @@ function hurtPlayer(amount) {
   if (state !== "play") return;
   if (power.force > 0) { SFX.clank(); return; }
   player.shield -= amount; flashHit = 0.22; shakeS = Math.min(0.5, 0.15 + amount * 0.015);
-  SFX.hurt();
+  SFX.hurt(); Mods.tell("onHurt", Math.round(amount));
   if (player.shield <= 0) {
     player.shield = 0; state = "dead"; deadFor = 0; stats.deaths++;
     burst(player.p, [GREEN, WHITE, ORANGE, YELLOW], 110, 24);
-    SFX.over(); save();
+    SFX.over(); save(); letGo(); Mods.tell("onDead");
   }
 }
 
@@ -1462,14 +1679,14 @@ function pickTarget() {
 const leadPoint = t => add(t.p, t.v, gap(t.p, player.p) / S.bulletSpeed);    // aim ahead of moving targets
 
 function shoot() {
-  const f = column(player.m, 2), r = column(player.m, 0);
+  const f = column(player.m, 2), r = column(player.m, 0), count = S.bullets + (power.triple > 0 ? 2 : 0);
   player.fire = done.green ? S.fireGapUp : S.fireGap;
-  for (const spread of power.triple > 0 ? [-0.06, 0, 0.06] : [0]) {
-    const dir = unit(add(f, r, spread));
+  for (let i = 0; i < count; i++) {
+    const spread = (i - (count - 1) / 2) * S.bulletSpread, dir = unit(add(f, r, spread));
     bullets.push({ p: add(player.p, f, 1.6), dir, life: 1.2, target: spread ? null : target && target.e });
     stats.shots++;
   }
-  SFX.shoot();
+  SFX.shoot(); Mods.tell("onShoot");
 }
 
 /* The laser: a beam that cuts through every bug in its path and stops at
@@ -1477,7 +1694,7 @@ function shoot() {
 function startLaser() {
   if (state !== "play" || player.beam > 0) return;
   if (player.laser > 0) { tone(130, 90, 0.1, "square", 0.25); return; }      // still recharging
-  player.beam = S.laserTime; player.pulse = 0; player.laser = S.laserWait;
+  player.beam = S.laserTime; player.pulse = 0; player.laser = S.laserWait; Mods.tell("onLaser");
   tone(1400, 260, S.laserTime, "sawtooth", 0.4); tone(90, 70, S.laserTime, "square", 0.35);
 }
 const beamStart = () => add(add(player.p, column(player.m, 2), 1.4), column(player.m, 1), -0.35);
@@ -1506,12 +1723,13 @@ function moveBullets(dt) {
   for (const b of bullets) {
     if (b.target && target && target.e === b.target) {   // light aiming help
       const want = unit(sub(leadPoint(target), b.p));
-      if (dot(want, b.dir) > 0.9) b.dir = unit(add(b.dir, sub(want, b.dir), Math.min(1, S.homing * 2 * dt)));
+      if (dot(want, b.dir) > 0.9) b.dir = unit(add(b.dir, sub(want, b.dir), Math.min(1, S.homing * (touching ? 4 : 2) * dt)));     // more help for thumbs
     }
+    const speed = b.speed || S.bulletSpeed, damage = b.speed ? b.damage : S.bulletHit, hit = b.speed ? 0 : 1;   // bullets fired by a mod carry their own speed and damage
     for (let half = 0; half < 2 && b.life > 0; half++) {
-      b.p = add(b.p, b.dir, S.bulletSpeed * dt / 2);
-      for (const e of enemies) if (gap(e.p, b.p) < e.size + 0.5) { b.life = 0; stats.hits++; hitBug(e, 1); break; }
-      if (b.life > 0 && boss.on && !boss.dead && hitBoss(b.p)) { b.life = 0; stats.hits++; }
+      b.p = add(b.p, b.dir, speed * dt / 2);
+      for (const e of enemies) if (gap(e.p, b.p) < e.size + 0.5) { b.life = 0; stats.hits += hit; hitBug(e, damage); break; }
+      if (b.life > 0 && boss.on && !boss.dead && hitBoss(b.p, damage)) { b.life = 0; stats.hits += hit; }
       if (b.life > 0 && space(b.p) < 0.1) { b.life = 0; burst(b.p, [WHITE, GREY], 3, 5); }
     }
     b.life -= dt;
@@ -1526,14 +1744,22 @@ function burst(p, colors, count, power) {
 /* =====================================================================
    THE BUGS
    ===================================================================== */
+/* moves: fly (circles around you), rush (straight at you) or still.
+   grip: how quickly it changes direction. keep: how far away it circles.
+   shot: wait = seconds between shots, count = bullets at once, burst = shots in a row. */
 const KINDS = {
-  wasp:      { hp: 4,  size: 1.7, colors: [YELLOW, BROWN, WHITE], ram: 10 },
-  pod:       { hp: 10, size: 2.1, colors: [LIME, GREEN], ram: 8 },
-  beetle:    { hp: 30, size: 3.3, colors: [PURPLE, GREY], ram: 16 },
-  nest:      { hp: 36, size: 3.5, colors: [DOUGH, BROWN], goal: "green", ram: 0 },
-  generator: { hp: 40, size: 3.2, colors: [CYAN, WHITE], goal: "reactor", ram: 0 },
-  baby:      { hp: 2,  size: 1.3, colors: [BROWN, DOUGH], ram: 9 },
+  wasp:      { hp: 4,  size: 1.7, colors: [YELLOW, BROWN, WHITE], ram: 10, moves: "fly", speed: 18, grip: 2.4, keep: 1,
+               shot: { wait: [2.2, 3.4], count: 1, burst: 1, speed: 36, damage: 7, spread: 0.06, color: ORANGE } },
+  pod:       { hp: 10, size: 2.1, colors: [LIME, GREEN], ram: 8, moves: "still", speed: 0, grip: 2.4, keep: 1,
+               shot: { wait: [2.6, 3.6], count: 1, burst: 3, speed: 25, damage: 6, spread: 0.06, color: LIME } },
+  beetle:    { hp: 30, size: 3.3, colors: [PURPLE, GREY], ram: 16, moves: "fly", speed: 8, grip: 1.2, keep: 1.3,
+               shot: { wait: [2.8, 3.8], count: 5, burst: 1, speed: 27, damage: 7, spread: 0.2, color: PURPLE } },
+  nest:      { hp: 36, size: 3.5, colors: [DOUGH, BROWN], goal: "green", ram: 0, moves: "still", speed: 0, grip: 2.4, keep: 1, shot: null, hatches: "wasp" },
+  generator: { hp: 40, size: 3.2, colors: [CYAN, WHITE], goal: "reactor", ram: 0, moves: "still", speed: 0, grip: 2.4, keep: 1, shot: null },
+  baby:      { hp: 2,  size: 1.3, colors: [BROWN, DOUGH], ram: 9, moves: "rush", speed: 17, grip: 2.4, keep: 1, shot: null },
 };
+/* look: whose body it is drawn with. natural: the size that body was made for. */
+for (const k in KINDS) Object.assign(KINDS[k], { look: k, natural: KINDS[k].size, tint: -1, model: null });
 
 function fireAt(from, speed, damage, color, spread = 0, lead = 0.35) {
   const aim = add(player.p, player.v, lead * gap(from, player.p) / speed);
@@ -1550,29 +1776,31 @@ function moveBugs(dt) {
     e.think -= dt;
     if (e.think <= 0) { e.think = rand(0.25, 0.4); e.seen = state === "play" && far < 85 && canSee(e.p, player.p); if (e.kind !== "nest" && Math.random() < 0.25) e.aim = times(randDir(), rand(13, 22)); }
 
-    if (e.kind === "wasp" || e.kind === "beetle" || e.kind === "baby") {
-      const slow = e.kind === "beetle", quick = slow ? 8 : e.kind === "baby" ? 17 : 18;
-      const goal = !e.seen ? e.home : e.kind === "baby" ? player.p : add(player.p, slow ? times(e.aim, 1.3) : e.aim);
+    if (e.moves !== "still") {
+      const goal = !e.seen ? e.home : e.moves === "rush" ? player.p : add(player.p, times(e.aim, e.keep));
       const way = sub(goal, e.p), off = len(way);
-      let push = times(way, off > 2 ? quick / off : 0);
+      let push = times(way, off > 2 ? e.speed / off : 0);
       const room = space(e.p), clear = e.size + 2.5;
       if (room < clear) push = add(push, awayFromWall(e.p), (clear - room) * 9);
-      e.v = add(e.v, sub(push, e.v), Math.min(1, (slow ? 1.2 : 2.4) * dt));
+      e.v = add(e.v, sub(push, e.v), Math.min(1, e.grip * dt));
       e.p = add(e.p, e.v, dt);
       const now = space(e.p);
       if (now < e.size * 0.7) e.p = add(e.p, awayFromWall(e.p), e.size * 0.7 - now);
       e.m = blend(e.m, facing(e.seen ? sub(player.p, e.p) : len(e.v) > 1 ? e.v : column(e.m, 2)), Math.min(1, 5 * dt));
     }
-    if (e.seen && e.kind !== "nest" && e.kind !== "generator" && e.kind !== "baby") {
+    if (e.seen && e.shot) {
+      const g = e.shot, nose = toWorld(e.p, e.m, [0, 0, e.size + 0.6]);
       e.wait -= dt;
-      const nose = toWorld(e.p, e.m, [0, 0, e.size + 0.6]);
-      if (e.kind === "wasp" && e.wait <= 0) { e.wait = rand(2.2, 3.4); fireAt(nose, 36, 7, ORANGE, 0.06); }
-      if (e.kind === "beetle" && e.wait <= 0) { e.wait = rand(2.8, 3.8); for (let i = 0; i < 5; i++) fireAt(nose, 27, 7, PURPLE, 0.2); }
-      if (e.kind === "pod" && e.wait <= 0) { e.left = (e.left || 3) - 1; e.wait = e.left ? 0.28 : rand(2.6, 3.6); if (!e.left) e.left = 0; fireAt(nose, 25, 6, LIME, 0.06); }
+      if (e.wait <= 0) {
+        e.left = (e.left || g.burst) - 1;                 // shots left in this burst
+        e.wait = e.left ? 0.28 : rand(...g.wait);
+        for (let i = 0; i < g.count; i++) fireAt(nose, g.speed, g.damage, g.color, g.spread);
+      }
     }
-    if (e.kind === "nest" && here === "green") {
-      e.wait -= dt;
-      if (e.wait <= 0) { e.wait = rand(9, 13); if (enemies.filter(w => w.kind === "wasp" && w.room === "green").length < 5) hatch("wasp", "green", add(e.p, unit(sub(ROOMS.green.c, e.p)), 5)); }
+    if (e.hatches && here === e.room) {
+      if (e.brood === undefined) e.brood = e.wait;
+      e.brood -= dt;
+      if (e.brood <= 0) { e.brood = rand(9, 13); if (enemies.filter(w => w.kind === e.hatches && w.room === e.room).length < 5) hatch(e.hatches, e.room, add(e.p, unit(sub(ROOMS[e.room].c, e.p)), 5)); }
     }
     if (far < e.size + S.shipRadius) {                    // you flew into it
       const n = unit(sub(player.p, e.p));
@@ -1590,14 +1818,18 @@ function ambush(room) {
   const far = spots.map(q => inRoom(room, ...q)).sort((a, b) => gap(b, player.p) - gap(a, player.p));
   for (let i = 0; i < 2; i++) if (enemies.filter(e => e.room === room && e.kind === "wasp").length < 6) hatch("wasp", room, far[i]);
 }
-function hatch(kind, room, p) { enemies.push({ kind, room, p: [...p], home: [...p], v: [0, 0, 0], flash: 0, wait: 2, think: 0, aim: [0, 6, 0], seen: false, m: facing(randDir()), ...KINDS[kind] }); }
+function hatch(kind, room, p) {
+  const e = { kind, room, p: [...p], home: [...p], v: [0, 0, 0], flash: 0, wait: 2, think: 0, aim: [0, 6, 0], seen: false, m: facing(randDir()), ...KINDS[kind], goal: undefined, tag: ++tags };
+  enemies.push(e);
+  return e;
+}
 
 function hitBug(e, amount) {
   if (e.hp <= 0) return;
   e.hp -= amount; e.flash = 0.1; e.seen = true;
   if (e.hp > 0) { SFX.clank(); return; }
   burst(e.p, e.colors, e.size > 3 ? 60 : 24, e.size > 3 ? 16 : 11);
-  SFX.boom();
+  SFX.boom(); Mods.tell("onKill", bugNews(e));
   if (e.id) gone.add(e.id);
   if (e.goal) {
     const left = enemies.filter(o => o.goal === e.goal && o.hp > 0).length;
@@ -1622,7 +1854,9 @@ function moveShots(dt) {
    ===================================================================== */
 const PLATES = [[-2.5, 1.9, -1], [2.5, 1.9, -1], [-2.5, 1.8, -7], [2.5, 1.8, -7]];
 const TOUGH = { plate: 36, glow: 150, heart: 170 };                       // hits needed in each stage (4 plates)
-const BIG = 1.4, bossAt = v => toWorld(boss.p, boss.m, times(v, BIG));    // overall size of the cockroach
+const BOSS = { name: "THE COCKROACH", size: 1.4, speed: 1, tint: -1 };    // mods may change these
+let BIG = BOSS.size;                                                      // overall size of the cockroach
+const bossAt = v => toWorld(boss.p, boss.m, times(v, BIG));
 const BODY = [[0, 0, -9, 4], [0, 0, -3, 4.6], [0, 0, 5, 4.4], [0, 0, 9.5, 2.3]];
 
 function beginBoss() {
@@ -1631,7 +1865,8 @@ function beginBoss() {
     plates: Array(4).fill(TOUGH.plate), glow: TOUGH.glow, heart: TOUGH.heart, ...boss.hurt, mode: "crawl", t: 3, spit: 0, legs: 0, flash: 0, wander: 1, flap: 0, deadFor: 0, quiet: 2, hatchIn: 5 };
   if (boss.stage === 2) boss.mode = "hover";
   shots = []; enemies = enemies.filter(e => e.kind !== "baby");
-  say("THE COCKROACH", RED, ["", "SHOOT OFF ITS 4 SHELL PLATES", "SHOOT ITS GLOWING BACK", "SHOOT ITS HEART"][boss.stage]);
+  say(BOSS.name, RED, ["", "SHOOT OFF ITS 4 SHELL PLATES", "SHOOT ITS GLOWING BACK", "SHOOT ITS HEART"][boss.stage]);
+  Mods.tell("onBoss", boss.stage);
   tone(70, 35, 1.4, "sawtooth", 0.8); noise(0.8, 0.5);
 }
 const wingsOpen = () => boss.stage === 2 && boss.mode !== "charge";
@@ -1659,14 +1894,14 @@ function hitBoss(p, amount = 1) {
 function nextStage() {
   boss.stage++; boss.quiet = 1.6; boss.t = 2.5; boss.mode = boss.stage === 2 ? "hover" : "crawl"; shots = [];
   burst(boss.p, [ORANGE, YELLOW, BROWN], 70, 22);
-  tone(90, 30, 1.2, "sawtooth", 0.9); SFX.boom(); save();
+  tone(90, 30, 1.2, "sawtooth", 0.9); SFX.boom(); save(); Mods.tell("onBoss", boss.stage);
   if (boss.stage === 2) say("IT OPENS ITS WINGS!", ORANGE, "SHOOT ITS GLOWING BACK - DODGE THE CHARGE");
   else say("IT'S FURIOUS!", RED, "ITS HEART IS EXPOSED - FINISH IT");
 }
 function killBoss() {
   boss.dead = true; boss.deadFor = 0; shots = [];
   for (const e of enemies) if (e.kind === "baby") hitBug(e, 9);
-  say("THE COCKROACH IS DYING!", GREEN);
+  say(BOSS.name + " IS DYING!", GREEN);
 }
 
 /* Crawling: distance to the room's walls, rounded at the corners, so the
@@ -1702,7 +1937,7 @@ function moveBoss(dt) {
     let want = unit(flat);
     if (b.mode === "crawl") want = unit(add(want, cross(surf.n, want), b.wander));     // circle rather than run straight at you
     b.f = unit(add(b.f, want, dt * (furious ? 2.6 : 1.7)));
-    const pace = b.mode === "spit" ? 0 : furious ? 23 : 14;
+    const pace = (b.mode === "spit" ? 0 : furious ? 23 : 14) * BOSS.speed;
     b.p = add(b.p, b.f, pace * dt); b.legs += pace * dt * 0.4;
     for (let i = 0; i < 3; i++) { const q = crawlSurface(b.p); b.p = add(b.p, q.n, 3.4 * BIG - q.d); b.n = q.n; }
     b.f = unit(add(b.f, b.n, -dot(b.f, b.n)));
@@ -1721,13 +1956,13 @@ function moveBoss(dt) {
     }
     let up = [0, 1, 0], ahead = unit(toPlayer);
     if (b.mode === "charge") {
-      b.p = add(b.p, b.dash, 48 * dt); ahead = b.dash;
+      b.p = add(b.p, b.dash, 48 * BOSS.speed * dt); ahead = b.dash;
       if (space(b.p) < 6) { b.mode = "stunned"; b.t = 2.8; shakeS = 0.3; SFX.boom(); burst(b.p, [WHITE, STEEL], 30, 14); b.p = add(b.p, awayFromWall(b.p), 1.5); }
     } else if (b.mode !== "windup") {
       if (b.mode === "hover") {
         const spot = [r.c[0] + Math.cos(b.wander + b.flap * 0.35) * 26, r.c[1] + 8 + Math.sin(b.flap * 1.1) * 7, r.c[2] + Math.sin(b.wander + b.flap * 0.35) * 26];
         const way = sub(spot, b.p), off = len(way);
-        b.p = add(b.p, way, Math.min(1, 15 * dt / (off || 1)));
+        b.p = add(b.p, way, Math.min(1, 15 * BOSS.speed * dt / (off || 1)));
         if (b.spit <= 0 && b.quiet <= 0) { b.spit = 1.25; for (let i = 0; i < 4; i++) fireAt(b.p, 28, 7, LIME, 0.2); }
       }
       // It hovers upright with its back to you, so the glow is there to be hit.
@@ -1750,8 +1985,8 @@ function moveBoss(dt) {
 }
 
 function win() {
-  state = "win"; keys.clear(); firing = false;
-  if (!bestTime || stats.time < bestTime) { bestTime = stats.time; stats.record = true; }
+  state = "win"; letGo(); Mods.tell("onWin");
+  if (!stats.modded && (!bestTime || stats.time < bestTime)) { bestTime = stats.time; stats.record = true; }
   saveOptions();
   try { localStorage.removeItem(SAVE); } catch {}
   SFX.thread();
@@ -1795,21 +2030,22 @@ function moveDonuts(dt) {
   if (crystals.some(c => c.got)) { crystals = crystals.filter(c => !c.got); if (!crystals.length) complete("cargo"); else save(); }
 }
 function useDonut(d) {
-  const t = DONUTS[d.type];
+  const t = DONUTS[d.type], g = t.gives;
   d.away = S.donutReturn;
-  if (d.type === "heal") player.shield = maxShield();
-  if (d.type === "force") power.force = 8;
-  if (d.type === "boost") { power.boost = 6; player.boost = maxBoost(); }
-  if (d.type === "triple") power.triple = 12;
-  if (d.type === "slow") power.slow = 6;
+  if (g.shield) player.shield = Math.min(maxShield(), player.shield + g.shield);
+  for (const k in power) if (g[k]) power[k] = g[k];
+  if (g.boost) player.boost = maxBoost();
+  if (g.laser) player.laser = 0;
   player.boost = Math.min(maxBoost(), player.boost + 1);
   say(t.text, t.color); SFX.thread(); burst(player.p, [t.color, WHITE], 30, 10);
+  Mods.tell("onDonut", d.type);
 }
 
 /* =====================================================================
    ONE STEP OF TIME (60 per second)
    ===================================================================== */
 function tick(dt) {
+  Mods.tick(dt);                 // carry out what mods asked for, tell them the news
   if (note && (note.life -= dt) <= 0) note = null;
   flashHit = Math.max(0, flashHit - dt); shakeS = Math.max(0, shakeS - dt);
   for (const b of bits) { b.p = add(b.p, b.v, dt); b.v = times(b.v, 1 - 1.4 * dt); b.life -= dt; }
@@ -1825,7 +2061,8 @@ function tick(dt) {
   flyPlayer(dt);
   if (Math.round(clockS * 60) % 5 === 0) pickTarget();
   player.fire -= dt;
-  if ((firing || key("Space")) && player.fire <= 0 && player.beam <= 0) shoot();
+  if (attack > 0 && (attack += dt) > 0.2 && player.laser <= 0 && player.beam <= 0) startLaser();
+  if ((firing || key("Space") || owedShots > 0 || attack > 0.2) && player.fire <= 0 && player.beam <= 0) { shoot(); if (owedShots > 0) owedShots--; }
   moveLaser(dt);
   moveBullets(dt);
   moveBugs(bugTime);
@@ -1848,7 +2085,7 @@ function enterRoom(room) {
   lastRoom = room;
   entry = { p: add(doorOf(k, room), inwards(k, room), room === "command" ? 6 : 7), f: inwards(k, room) };
   say(ROOMS[room].name, ROOMS[room].lines, MISSIONS[room] && !done[room] ? MISSIONS[room].task : "");
-  save();
+  save(); Mods.tell("onRoom", roomName(room));
 }
 
 /* =====================================================================
@@ -2032,36 +2269,47 @@ function drawDonut(d, lesson) {
 const DONUT_MESH = d => DONUTS[d.type].mesh;
 
 function drawBug(e) {
-  const hit = e.flash > 0 ? { color: WHITE, glow: 0.6 } : {}, at = (x, y, z) => toWorld(e.p, e.m, [x, y, z]);
-  if (e.kind === "wasp") {
-    drawShape(SHAPES.wasp, e.p, e.m, 1, hit); drawShape(SHAPES.waspHead, at(0, 0.1, 1.8), e.m, 1, hit);
+  const k = e.size / e.natural, tint = color => e.tint >= 0 ? e.tint : color;            // k = 1 for every normal bug
+  const hit = e.flash > 0 ? { color: WHITE, glow: 0.6 } : e.tint >= 0 ? { color: e.tint } : {}, at = (x, y, z) => toWorld(e.p, e.m, [x * k, y * k, z * k]);
+  if (e.model) drawModel(e.model, e.p, e.m, k, hit);
+  else if (e.look === "wasp") {
+    drawShape(SHAPES.wasp, e.p, e.m, k, hit); drawShape(SHAPES.waspHead, at(0, 0.1, 1.8), e.m, k, hit);
     const flap = Math.sin(clock * 45) * 0.6;
-    SHAPES.waspWing.forEach((w, i) => drawShape(w, e.p, mul(e.m, rotZ(i ? flap : -flap)), 1, { glow: 0.2, fade: 0.3 }));
-    tube(at(0, 0, -1.6), at(0, -0.3, -2.7), 0.12, RED);
-  } else if (e.kind === "pod") {
-    drawShape(SHAPES.pod, e.p, e.m, 1 + Math.sin(clock * 4) * 0.05, hit); drawShape(SHAPES.podMouth, at(0, 0, 1.5), e.m, e.wait < 0.4 ? 1.4 : 1, { glow: 0.4 });
-  } else if (e.kind === "beetle") {
-    drawShape(SHAPES.beetle, e.p, e.m, 1, hit); drawShape(SHAPES.beetleHead, at(0, -0.2, 3.5), e.m, 1, hit);
-    tube(at(0, 0.3, 4), at(0, 2, 6), 0.3, WHITE);
-    for (const s of [-1, 1]) for (const z of [-1.8, 0, 1.8]) { const w = Math.sin(clock * 7 + z * 2 + s) * 0.4; tube(at(s * 2.4, -0.5, z), at(s * 4, 0.2, z + w), 0.22, PURPLE); tube(at(s * 4, 0.2, z + w), at(s * 4.6, -1.8, z + w * 2), 0.18, PURPLE); }
-  } else if (e.kind === "nest") drawShape(SHAPES.nest, e.p, rotY(1), 1 + Math.sin(clock * 3) * 0.04, hit);
-  else if (e.kind === "generator") {
-    drawShape(SHAPES.generator, e.p, rotY(clock * 1.5), 1, e.flash > 0 ? hit : { glow: 0.25 + Math.sin(clock * 6) * 0.2 });
-    const y = e.p[1] < ROOMS.reactor.c[1] ? -1 : 1;
-    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.8; tube(add(e.p, [Math.cos(a) * 3, -4, Math.sin(a) * 3]), add(e.p, [Math.cos(a) * 3, 4, Math.sin(a) * 3]), 0.3, GREY); }
-    tube(add(e.p, [0, y * 3, 0]), add(e.p, [0, y * 6, 0]), 1, STEEL);
-  } else if (e.kind === "baby") {
-    drawShape(SHAPES.baby, e.p, e.m, 1, hit);
-    for (const s of [-1, 1]) { for (const z of [-0.7, 0, 0.7]) tube(at(s * 0.6, 0, z), at(s * 1.7, -0.5, z + Math.sin(clock * 20 + z * 3 + s) * 0.4), 0.09, DOUGH); tube(at(s * 0.2, 0.1, 1.2), at(s * 0.9, 0.5, 2.5), 0.06, DOUGH); }
+    SHAPES.waspWing.forEach((w, i) => drawShape(w, e.p, mul(e.m, rotZ(i ? flap : -flap)), k, { glow: 0.2, fade: 0.3 }));
+    tube(at(0, 0, -1.6), at(0, -0.3, -2.7), 0.12 * k, RED);
+  } else if (e.look === "pod") {
+    drawShape(SHAPES.pod, e.p, e.m, k * (1 + Math.sin(clock * 4) * 0.05), hit); drawShape(SHAPES.podMouth, at(0, 0, 1.5), e.m, k * (e.wait < 0.4 ? 1.4 : 1), { glow: 0.4 });
+  } else if (e.look === "beetle") {
+    drawShape(SHAPES.beetle, e.p, e.m, k, hit); drawShape(SHAPES.beetleHead, at(0, -0.2, 3.5), e.m, k, hit);
+    tube(at(0, 0.3, 4), at(0, 2, 6), 0.3 * k, WHITE);
+    for (const s of [-1, 1]) for (const z of [-1.8, 0, 1.8]) { const w = Math.sin(clock * 7 + z * 2 + s) * 0.4; tube(at(s * 2.4, -0.5, z), at(s * 4, 0.2, z + w), 0.22 * k, tint(PURPLE)); tube(at(s * 4, 0.2, z + w), at(s * 4.6, -1.8, z + w * 2), 0.18 * k, tint(PURPLE)); }
+  } else if (e.look === "nest") drawShape(SHAPES.nest, e.p, rotY(1), k * (1 + Math.sin(clock * 3) * 0.04), hit);
+  else if (e.look === "generator") {
+    drawShape(SHAPES.generator, e.p, rotY(clock * 1.5), k, e.flash > 0 ? hit : { ...hit, glow: 0.25 + Math.sin(clock * 6) * 0.2 });
+    const y = e.p[1] < ROOMS[e.room].c[1] ? -1 : 1;
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2 + 0.8; tube(add(e.p, [Math.cos(a) * 3, -4, Math.sin(a) * 3], k), add(e.p, [Math.cos(a) * 3, 4, Math.sin(a) * 3], k), 0.3 * k, GREY); }
+    tube(add(e.p, [0, y * 3, 0], k), add(e.p, [0, y * 6, 0], k), k, STEEL);
+  } else if (e.look === "baby") {
+    drawShape(SHAPES.baby, e.p, e.m, k, hit);
+    for (const s of [-1, 1]) { for (const z of [-0.7, 0, 0.7]) tube(at(s * 0.6, 0, z), at(s * 1.7, -0.5, z + Math.sin(clock * 20 + z * 3 + s) * 0.4), 0.09 * k, tint(DOUGH)); tube(at(s * 0.2, 0.1, 1.2), at(s * 0.9, 0.5, 2.5), 0.06 * k, tint(DOUGH)); }
   }
+}
+/* A model made by a mod: solid parts, plus thin lines for legs and feelers. */
+function drawModel(model, p, m, scale, how = {}) {
+  for (const mesh of model.meshes) drawShape(mesh, p, m, scale, how);
+  model.lines.forEach((l, i) => {
+    const sway = l.wiggle ? Math.sin(clock * 9 + i * 2.1) * l.wiggle : 0;
+    tube(toWorld(p, m, times(l.a, scale)), toWorld(p, m, times([l.b[0], l.b[1], l.b[2] + sway], scale)), l.thick * scale / 2, how.color >= 0 ? how.color : l.color, 0.8);
+  });
 }
 
 function drawBoss() {
-  const b = boss, at = (x, y, z) => bossAt([x, y, z]), hit = b.flash > 0;
+  const b = boss, at = (x, y, z) => bossAt([x, y, z]), hit = b.flash > 0, tint = color => BOSS.tint >= 0 ? BOSS.tint : color;
   if (b.dead && b.deadFor > 2.8) return;
   const fade = b.dead ? clamp(b.deadFor / 3, 0, 0.8) : 0, flying = b.stage === 2;
-  drawShape(SHAPES.abdomen, at(0, 0, -4), b.m, BIG, { fade, glow: 0.18 }); drawShape(SHAPES.thorax, at(0, 0.3, 5.5), b.m, BIG, { fade, glow: 0.18 });
-  drawShape(SHAPES.bossHead, at(0, -0.4, 9.3), b.m, BIG, { fade, glow: 0.18 });
+  const body = { fade, glow: 0.18, color: BOSS.tint };
+  drawShape(SHAPES.abdomen, at(0, 0, -4), b.m, BIG, body); drawShape(SHAPES.thorax, at(0, 0.3, 5.5), b.m, BIG, body);
+  drawShape(SHAPES.bossHead, at(0, -0.4, 9.3), b.m, BIG, body);
   for (const s of [-1, 1]) {
     drawShape(SHAPES.eye, at(s * 1.6, 0.3, 10.1), b.m, BIG, { glow: 0.6, fade });
     const sway = Math.sin(clock * 3 + s) * 1.5;                                       // feelers
@@ -2069,7 +2317,7 @@ function drawBoss() {
     for (let i = 0; i < 3; i++) {                                                     // three legs a side
       const z = [5.5, 0.5, -4.5][i], step = Math.sin(b.legs * 2 + i * 2.1 + (s > 0 ? Math.PI : 0)), reach = [4, -0.5, -5][i], drop = flying ? -4 + Math.sin(clock * 9 + i) : -3.2;
       const hip = at(s * 3.6, -0.6, z), knee = at(s * 8, 2.4 + Math.max(0, step), z + reach * 0.5 + step), foot = at(s * 11.5, drop + Math.max(0, step), z + reach + step * 2.2);
-      tube(hip, knee, 0.75, BROWN, 0.85); tube(knee, foot, 0.45, ORANGE, 0.75);
+      tube(hip, knee, 0.75, tint(BROWN), 0.85); tube(knee, foot, 0.45, tint(ORANGE), 0.75);
     }
   }
   if (b.stage === 1) PLATES.forEach((q, i) => { if (b.plates[i] > 0) drawShape(SHAPES.plate, at(...q), b.m, BIG, hit ? { color: WHITE, glow: 0.5 } : { glow: 0.3 }); });
@@ -2084,7 +2332,7 @@ function drawBoss() {
 function drawShip() {
   if (cockpit || state === "dead" || (power.force > 0 && power.force < 1.5 && Math.floor(clock * 14) % 2)) return;
   const s = player, m = mul(s.m, rotZ(-(s.lean || 0)));
-  drawShape(SHIP, s.p, m, 0.78);
+  drawModel(SHIP, s.p, m, SHIP.scale);
   const flame = s.boosting ? 5 : 1.2 + s.throttle * 2;
   for (let k = 0; k < (s.boosting ? 14 : 7); k++) { const back = rand(0.8, flame); dotAt(toWorld(s.p, m, [rand(-0.18, 0.18), rand(-0.05, 0.15), -back]), 0.07, "*#+"[k % 3], s.boosting ? CYAN : back < 1.6 ? YELLOW : ORANGE); }
   if (power.force > 0) for (let i = 0; i < 22; i++) { const a = i * 2.4 + clock * 3, y = 1 - (i + 0.5) / 11, r = Math.sqrt(1 - y * y); dotAt(add(s.p, [Math.cos(a) * r * 2, y * 2, Math.sin(a) * r * 2]), 0.05, "#", BLUE); }
@@ -2134,18 +2382,20 @@ function drawWay() {
 }
 
 /* Two small radars. TOP: ahead is up. SIDE: ahead is right, height is up. */
-const RW = 25, RH = 11, RANGE_X = 4.4, RANGE_Y = 8;
-let radarWalls = [new Uint8Array(RW * RH), new Uint8Array(RW * RH)], heading = [0, 0, 1];
+const RANGE_X = 4.4, RANGE_Y = 8;
+let RW = 0, RH = 0, radarWalls = [], heading = [0, 0, 1];
 function drawRadar() {
+  const wide = touching ? 19 : 25, high = touching ? 9 : 11;
+  if (RW !== wide) { RW = wide; RH = high; radarWalls = [new Uint8Array(RW * RH), new Uint8Array(RW * RH)]; radarTick = 0; }
   const f = column(player.m, 2), flat = Math.hypot(f[0], f[2]);
   if (flat > 0.2) heading = [f[0] / flat, 0, f[2] / flat];
   const right = [heading[2], 0, -heading[0]], mx = RW >> 1, my = RH >> 1;
   const axes = [[right, heading], [heading, [0, 1, 0]]];
   if (radarTick++ % 5 === 0) axes.forEach(([a, b], n) => { for (let j = 0; j < RH; j++) for (let i = 0; i < RW; i++) radarWalls[n][j * RW + i] = space(add(add(player.p, a, (i - mx) * RANGE_X), b, (my - j) * RANGE_Y)) < 0 ? 1 : 0; });
-  const x0 = cols - RW - 3, tops = [rows - RH * 2 - 5, rows - RH - 2];
+  const tops = touching ? [4, 4] : [rows - RH * 2 - 5, rows - RH - 2];
   axes.forEach(([a, b], n) => {
-    const y0 = tops[n];
-    text(x0 - 1, y0 - 1, n ? "+- SIDE  Y-Z (height) ---+" : "+- TOP  X-Y --------------+", GREY, 4);
+    const y0 = tops[n], x0 = touching ? cols - (RW + 2) * (2 - n) : cols - RW - 3;
+    text(x0 - 1, y0 - 1, touching ? (n ? "+- SIDE Y-Z -------+" : "+- TOP X-Y --------+") : n ? "+- SIDE  Y-Z (height) ---+" : "+- TOP  X-Y --------------+", GREY, 4);
     for (let j = 0; j < RH; j++) {
       text(x0 - 1, y0 + j, "|", GREY, 3); text(x0 + RW, y0 + j, "|", GREY, 3);
       for (let i = 0; i < RW; i++) text(x0 + i, y0 + j, radarWalls[n][j * RW + i] ? ":" : " ", STEEL, 1);
@@ -2166,45 +2416,65 @@ function drawRadar() {
 }
 
 const TIPS = ["MOVE THE MOUSE TO STEER - FLY THROUGH THE HOLE", "W = FASTER    S = SLOWER OR STOP", "A / D = ROLL    HOLD R = LEVEL OUT", "HOLD SHIFT = BOOST    V = COCKPIT VIEW", "LEFT CLICK = SHOOT    RIGHT CLICK = LASER BEAM"];
+const TOUCH_TIPS = ["DRAG YOUR LEFT THUMB TO STEER - FLY THROUGH THE HOLE", "TILT FORWARD = FASTER    TILT BACK = SLOWER OR STOP", "TILT LEFT / RIGHT = ROLL    HOLD [LEVEL] = LEVEL OUT", "HOLD [BOOST] = FLY FASTER", "RIGHT THUMB:  TAP = SHOOT    HOLD = LASER BEAM"];
 function drawHudS() {
-  const s = player, low = s.shield / maxShield() < 0.3;
+  const s = player, low = s.shield / maxShield() < 0.3, centre = touching ? (cols - 8) / 2 : cols / 2;     // on a phone the radars are at the top right
+  const middle = (y, str, color) => text(centre - str.length / 2, y, str, color);
   bar(2, 1, "SHIELD", s.shield, maxShield(), low ? (Math.floor(clock * 5) % 2 ? RED : ORANGE) : GREEN); text(32, 1, String(Math.ceil(s.shield)), WHITE);
   bar(2, 2, "BOOST", s.boost, maxBoost(), power.boost > 0 ? YELLOW : CYAN);
   if (s.beam > 0) { bar(2, 3, "LASER", s.beam, S.laserTime, WHITE); text(32, 3, "FIRING", WHITE); }
   else if (s.laser > 0) { bar(2, 3, "LASER", S.laserWait - s.laser, S.laserWait, ORANGE); text(32, 3, Math.ceil(s.laser) + "s", ORANGE); }
   else { bar(2, 3, "LASER", 1, 1, PINK); text(32, 3, "READY", PINK); }
   bar(2, 4, "SPEED", len(s.v), S.topSpeed * S.boostTimes, STEEL);
-  let y = 6;
+  if (touching) { const lean = (tilt.push > 0.05 ? "FASTER " : tilt.push < -0.05 ? "SLOWER " : "") + (tilt.roll > 0.05 ? "ROLL>" : tilt.roll < -0.05 ? "<ROLL" : ""); text(32, 4, lean, YELLOW); }
+  let y = 5;
+  for (const [label, b] of bars) { bar(2, y, label, b.value, b.most, b.color); text(32, y++, b.note, b.color); }     // bars that mods show
+  y++;
   for (const [k, name] of [["force", "FORCE FIELD"], ["boost", "FREE BOOST"], ["triple", "TRIPLE SHOT"], ["slow", "TIME SLOWED"]]) if (power[k] > 0.05) text(2, y++, DONUTS[k].mark + " " + name + " " + power[k].toFixed(0) + "s", DONUTS[k].color);
   const keysText = "KEYS " + ["cargo", "green", "reactor"].map(k => done[k] ? "[K]" : "[ ]").join("");
   text(cols - keysText.length - 2, 1, keysText, keyCount() === 3 ? GREEN : WHITE);
-  if (muted) text(cols - 11, 2, "SOUND OFF", GREY, 4);
+  if (muted) text(touching ? 2 : cols - 11, touching ? rows - 2 : 2, "SOUND OFF", GREY, 4);
 
   const k = mission(), M = MISSIONS[k], here = whereIs(s.p).room;
-  const line = boss.on ? "" : k === "command" ? "GO TO COMMAND AND FACE THE COCKROACH" : here === k ? `${M.task}  ${progress(k)}/${M.total}` : `GO TO THE ${ROOMS[k].name}`;
-  if (line) centered(1, line, YELLOW);
-  if (!done.hangar && trained < 5) centered(3, TIPS[trained], WHITE);
+  const line = boss.on ? "" : k === "command" ? "GO TO COMMAND AND FACE " + BOSS.name : here === k ? `${M.task}  ${progress(k)}/${M.total}` : `GO TO THE ${ROOMS[k].name}`;
+  if (line) middle(1, line, YELLOW);
+  if (!done.hangar && trained < 5) centered(touching ? rows - 3 : 3, (touching ? TOUCH_TIPS : TIPS)[trained], WHITE);
   if (boss.on && !boss.dead) {
-    const [now, most] = boss.stage === 1 ? [boss.plates.reduce((a, b) => a + Math.max(0, b), 0), TOUGH.plate * 4] : boss.stage === 2 ? [boss.glow, TOUGH.glow] : [boss.heart, TOUGH.heart], wide = 34, full = Math.ceil(now / most * wide);
-    centered(1, "THE COCKROACH - " + ["", "SHELL", "GLOWING BACK", "HEART"][boss.stage], RED);
-    centered(2, "[" + "#".repeat(Math.max(0, full)) + "-".repeat(wide - Math.max(0, full)) + "]", boss.stage === 1 ? STEEL : boss.stage === 2 ? YELLOW : RED);
+    const [now, most] = boss.stage === 1 ? [boss.plates.reduce((a, b) => a + Math.max(0, b), 0), TOUGH.plate * 4] : boss.stage === 2 ? [boss.glow, TOUGH.glow] : [boss.heart, TOUGH.heart], wide = touching ? 26 : 34, full = Math.ceil(now / most * wide);
+    middle(1, BOSS.name + " - " + ["", "SHELL", "GLOWING BACK", "HEART"][boss.stage], RED);
+    middle(2, "[" + "#".repeat(Math.max(0, full)) + "-".repeat(wide - Math.max(0, full)) + "]", boss.stage === 1 ? STEEL : boss.stage === 2 ? YELLOW : RED);
   }
-  if (note) { const row = Math.floor(rows * 0.2); clearBox((cols - note.str.length) / 2 - 2, row, note.str.length + 4, 1); centered(row, note.str, note.color, clamp(Math.floor(note.life * 6), 1, 5)); if (note.small) centered(row + 2, note.small, WHITE, clamp(Math.floor(note.life * 6), 1, 4)); }
+  if (note) { const row = touching ? rows - 8 : Math.floor(rows * 0.2); clearBox((cols - note.str.length) / 2 - 2, row, note.str.length + 4, 1); centered(row, note.str, note.color, clamp(Math.floor(note.life * 6), 1, 5)); if (note.small) centered(row + 2, note.small, WHITE, clamp(Math.floor(note.life * 6), 1, 4)); }
   drawRadar();
+  if (touching && state === "play") drawTouch();
   if (cockpit) { const c = Math.floor(cols / 2), b = rows - 1; for (let i = 0; i < 9; i++) { text(c - 34 - i, b - i, "//", STEEL, 4); text(c + 33 + i, b - i, "\\\\", STEEL, 4); } text(c - 33, b - 1, "=".repeat(66), STEEL, 3); }
   if (flashHit > 0) for (let y = 0; y < rows; y++) for (const x of [0, 1, cols - 2, cols - 1]) text(x, y, "#", RED);
 }
+
+/* ---------- Phones: buttons around the edges, clear of the thumbs ---------- */
+function drawTouch() {
+  const w = 12, h = 5, y = 15, lit = code => ({ hold: code, color: keys.has(code) ? YELLOW : CYAN });
+  const small = Math.min(12, Math.floor((cols - 84) / 2)), middle = Math.floor((cols - 8) / 2);       // at the top, where no thumb rests
+  button(middle - small, 3, small, 4, "MAP", openMap, { color: GREY }); button(middle + 1, 3, small, 4, "PAUSE", pauseS, { color: GREY });
+  const more = [["BOOST", null, lit("ShiftLeft")], ["LEVEL", null, lit("KeyR")]];
+  if (clockS > 2 && performance.now() - tilt.seen > 2000) more.push(["FASTER", null, lit("KeyW")], ["SLOWER", null, lit("KeyS")]);      // no tilt sensor, or not allowed
+  for (const k of Mods.keys()) more.push([k.label, () => Mods.tell("onKey", k.key), { color: PINK }]);
+  more.slice(0, 6).forEach(([label, go, how], i) => button(cols - 1 - (i % 2 + 1) * w - i % 2, y + (i >> 1) * h, w, h, label, go, how));
+  drawThumb();
+}
+function openMap() { state = "map"; letGo(); }
+function closeMap() { state = "play"; mouseX = mouseY = 0; }
 
 /* ---------- The full map: two boards ---------- */
 function drawMap() {
   clearScreen();
   centered(1, "STATION MAP", WHITE);
   const boardW = Math.floor((cols - 9) / 2), scale = Math.min(boardW / 420, (rows - 15) / (470 * CELL_SHAPE));    // cells per unit
-  const up = scale * CELL_SHAPE;
+  const topW = touching ? boardW : 420 * scale, topH = touching ? rows - 8 : 470 * scale * CELL_SHAPE, sideH = touching ? 12 : 165 * scale * CELL_SHAPE * 1.75;
   const here = whereIs(player.p), goal = mission();
   const boards = [
-    { title: "TOP BOARD  X-Y", x: 3 + (boardW - 420 * scale) / 2, y: 5, px: p => (p[0] + 210) * scale, py: p => (225 - p[2]) * up, a: 0, b: 2, h: 470 * up, w: 420 * scale, across: "X  west - east", down: "Y north" },
-    { title: "SIDE BOARD  Y-Z", x: cols - 3 - boardW, y: 5, px: p => (p[2] + 245) * (boardW / 470), py: p => (84 - p[1]) * up * 1.75, a: 2, b: 1, h: 165 * up * 1.75, w: boardW, across: "Y  south - north", down: "Z height" },
+    { title: "TOP BOARD  X-Y", x: 3 + (boardW - topW) / 2, y: 5, px: p => (p[0] + 210) / 420 * topW, py: p => (225 - p[2]) / 470 * topH, a: 0, b: 2, h: topH, across: "X  west - east", down: "Y north" },
+    { title: "SIDE BOARD  Y-Z", x: cols - 3 - boardW, y: 5, px: p => (p[2] + 245) / 470 * boardW, py: p => (84 - p[1]) / 165 * sideH, a: 2, b: 1, h: sideH, across: "Y  south - north", down: "Z height" },
   ];
   for (const b of boards) {
     const X = p => Math.round(b.x + b.px(p)), Y = p => Math.round(b.y + b.py(p));
@@ -2230,24 +2500,45 @@ function drawMap() {
     text(X(player.p) - 1, Y(player.p), "(" + arrow + ")", GREEN, Math.floor(clock * 4) % 3 ? 5 : 2);
   }
   // Under the side board: what to do, and what the symbols mean.
-  const x = Math.floor(boards[1].x);
+  const x = Math.floor(boards[1].x), me = swap(player.p.map((v, i) => Math.round(v - ROOMS[here.room || "hub"].c[i])));
   let y = Math.ceil(5 + boards[1].h) + 2;
+  if (here.room && here.room !== "bend") text(3, rows - 2, `You are in ${ROOMS[here.room].name} at [${me.join(", ")}]`, GREY, 3);
+  if (touching) {
+    ["cargo", "green", "reactor"].forEach((k, i) => button(x, y + i * 3, boardW, 3, `${done[k] ? "DONE: " : goal === k ? "GOAL: " : ""}${ROOMS[k].name} - ${MISSIONS[k].reward}`, () => { if (done.hangar) picked = k; }, { color: done[k] ? GREEN : goal === k ? YELLOW : WHITE }));
+    button(x, rows - 7, boardW, 5, "BACK TO FLYING", () => { closeMap(); grabMouse(); }, { color: GREEN });
+    return;
+  }
   text(x, y++, "CHOOSE YOUR NEXT GOAL", CYAN);
   ["cargo", "green", "reactor"].forEach((k, i) => text(x, y++, `${i + 1}  ${done[k] ? "[DONE]" : goal === k ? "[GOAL]" : "[    ]"} ${ROOMS[k].name.padEnd(11)} ${MISSIONS[k].reward}`, done[k] ? GREEN : goal === k ? YELLOW : WHITE, done.hangar ? 5 : 2));
   y++;
   text(x, y++, "SPECIAL DONUTS", CYAN);
-  for (const k of ["heal", "force", "boost", "triple", "slow"]) text(x, y++, `${DONUTS[k].mark.repeat(3)}  ${DONUTS[k].text}`, DONUTS[k].color);
+  for (const k in DONUTS) if (k !== "train" && y < rows - 4) text(x, y++, `${DONUTS[k].mark.repeat(3)}  ${DONUTS[k].text}`, DONUTS[k].color);
   text(x, y + 1, "(^) you    xxx locked door", GREY, 4);
   centered(rows - 2, "TAB  back to flying", GREEN);
 }
 
-const HELP = [
+const HELP = () => [
   ["MOUSE steer     LEFT CLICK or SPACE shoot     A / D roll", WHITE],
-  ["RIGHT CLICK or E laser beam (12 seconds to recharge)", PINK],
+  [`RIGHT CLICK or E laser beam (${S.laserWait} seconds to recharge)`, PINK],
   ["W / S speed     SHIFT boost     HOLD R level out     V view", WHITE],
   ["TAB map     M mute     C colour / classic", GREY, 4],
 ];
+const TOUCH_HELP = [
+  ["LEFT THUMB  drag to steer     RIGHT THUMB  tap = shoot, hold = laser", WHITE],
+  ["TILT  forward / back = speed     TILT  left / right = roll", WHITE],
+  ["The way you hold the phone when you continue is the middle", GREY, 4],
+];
 const asTime = t => Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0");
+/* Settings that a computer has keys for need buttons on a phone. */
+function drawTouchPause() {
+  bigText(3, "PAUSED", YELLOW, "#");
+  panel(11, TOUCH_HELP);
+  const w = Math.floor((cols - 7) / 4), h = Math.min(7, Math.floor((rows - 17) / 2));
+  [["CONTINUE", resume, GREEN], ["MENU", leave], [cockpit ? "VIEW: COCKPIT" : "VIEW: OUTSIDE", () => press("KeyV")], [flipY ? "UP/DOWN: FLIPPED" : "UP/DOWN: NORMAL", () => press("KeyI")],
+   ["STEER SLOWER", () => press("BracketLeft")], [`STEER FASTER (${Math.round(sensitivity * 100)}%)`, () => press("BracketRight")], [muted ? "SOUND: OFF" : "SOUND: ON", toggleSound], [mono ? "COLOURS: OFF" : "COLOURS: ON", () => { mono = !mono; }],
+  ].forEach(([label, go, color], i) => button(2 + i % 4 * (w + 1), 16 + (i >> 2) * h, w, h, label, go, { color }));
+}
+const press = code => keyDown({ code, repeat: false, preventDefault() {} });
 
 function draw(dt) {
   clearScreen();
@@ -2259,20 +2550,25 @@ function draw(dt) {
   for (const c of crystals) if (close(c.p)) { drawShape(CRYSTAL, c.p, rotY(c.spin), 1.5, { glow: 0.35 }); for (let i = 0; i < 6; i++) dotAt(add(c.p, [Math.cos(c.spin + i) * 3, Math.sin(clock * 2 + i) * 1.5, Math.sin(c.spin + i) * 3]), 0.12, "*", WHITE); }
   for (const e of enemies) if (close(e.p)) drawBug(e);
   if (boss.on) drawBoss();
-  for (const b of bullets) for (let k = 0; k < 4; k++) dotAt(add(b.p, b.dir, -k * 0.9), 0.16, k ? "=" : "#", power.triple > 0 ? RED : YELLOW, 5 - k);
+  for (const b of bullets) for (let k = 0; k < 4; k++) dotAt(add(b.p, b.dir, -k * 0.9), 0.16, k ? "=" : "#", b.speed ? b.color : power.triple > 0 ? RED : YELLOW, 5 - k);
   for (const s of shots) { dotAt(s.p, 0.75, "@", s.color); dotAt(add(s.p, unit(s.v), -1.1), 0.4, "o", s.color, 3); }
   for (const b of bits) dotAt(b.p, 0.22, b.life > 0.5 ? "@" : b.life > 0.25 ? "*" : ".", b.color, clamp(Math.floor(b.life * 8), 0, 5));
   drawLaser();
   drawShip();
   drawAim();
-  if (state !== "win") { if (state === "play" && !boss.dead && (!boss.on || seen(boss.p)[2] < 1)) drawWay(); drawHudS(); }
+  if (state !== "win" && !(touching && state === "pause")) { if (state === "play" && !boss.dead && (!boss.on || seen(boss.p)[2] < 1)) drawWay(); drawHudS(); }
 
-  const mid = Math.floor(rows / 2);
-  if (state === "pause") { bigText(mid - 10, "PAUSED", YELLOW, "#"); panel(mid, [["CLICK or P  continue        Q  menu (progress is saved)", GREEN], ["", WHITE], ...HELP, [`I  flip up / down: ${flipY ? "ON" : "OFF"}     [ ]  mouse speed: ${Math.round(sensitivity * 100)}%`, GREY, 4]]); }
-  if (state === "dead" && deadFor > 0.9) { bigText(mid - 10, "DESTROYED", RED, "#"); panel(mid, [["Your finished missions are safe", WHITE], ["", WHITE], ["CLICK or ENTER  try again from " + ROOMS[lastRoom].name, GREEN], ["Q  menu", GREY, 4]]); }
+  const mid = Math.floor(rows / 2), extra = Mods.keys().map(k => k.key + " " + k.label).join("     ");
+  if (state === "pause" && touching) drawTouchPause();
+  else if (state === "pause") { bigText(mid - 10, "PAUSED", YELLOW, "#"); panel(mid, [["CLICK or P  continue        Q  menu (progress is saved)", GREEN], ["", WHITE], ...HELP(), [`I  flip up / down: ${flipY ? "ON" : "OFF"}     [ ]  mouse speed: ${Math.round(sensitivity * 100)}%`, GREY, 4], ...(extra ? [["MODS:  " + extra, PINK]] : [])]); }
+  if (state === "dead" && deadFor > 0.9) {
+    bigText(mid - 10, "DESTROYED", RED, "#");
+    panel(mid, [["Your finished missions are safe", WHITE], ["", WHITE], [(touching ? "TAP" : "CLICK or ENTER") + "  try again from " + ROOMS[lastRoom].name, GREEN], ...(touching ? [] : [["Q  menu", GREY, 4]])]);
+    if (touching) button(cols / 2 - 9, rows - 7, 18, 5, "MENU", leave);
+  }
   if (state === "win") {
     bigText(mid - 12, "VICTORY", GREEN, "@");
-    panel(mid - 2, [["Station saved! The cockroach is dead. The bugs are gone. Well flown, pilot.", WHITE], ["", WHITE], ["TIME  " + asTime(stats.time) + (stats.record ? "   *** BEST TIME! ***" : "   BEST " + asTime(bestTime)), YELLOW], [`DESTROYED ${stats.deaths} TIMES     ACCURACY ${stats.shots ? Math.min(100, Math.round(stats.hits / stats.shots * 100)) : 0}%`, GREY, 4], ["", WHITE], ["ENTER or CLICK  menu", GREEN]]);
+    panel(mid - 2, [[`Station saved! ${BOSS.name[0] + BOSS.name.slice(1).toLowerCase()} is dead. The bugs are gone. Well flown, pilot.`, WHITE], ["", WHITE], ["TIME  " + asTime(stats.time) + (stats.record ? "   *** BEST TIME! ***" : stats.modded ? "   (FLOWN WITH MODS)" : "   BEST " + asTime(bestTime)), YELLOW], [`DESTROYED ${stats.deaths} TIMES     ACCURACY ${stats.shots ? Math.min(100, Math.round(stats.hits / stats.shots * 100)) : 0}%`, GREY, 4], ["", WHITE], [touching ? "TAP  menu" : "ENTER or CLICK  menu", GREEN]]);
   }
   present();
 }
@@ -2281,13 +2577,14 @@ function draw(dt) {
    MOUSE AND KEYS
    ===================================================================== */
 function grabMouse() {
+  if (touching) { askTilt(); fillScreen(); return; }     // a phone has no mouse to catch, but a tilt sensor to ask for
   askedAt = performance.now();
   try { const p = canvas.requestPointerLock && canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch {}
 }
-function pauseS() { if (inStation && (state === "play" || state === "map")) { state = "pause"; keys.clear(); firing = false; if (document.pointerLockElement) document.exitPointerLock(); } }
+function pauseS() { if (inStation && (state === "play" || state === "map")) { state = "pause"; letGo(); if (document.pointerLockElement) document.exitPointerLock(); } }
 function resume() { state = "play"; mouseX = mouseY = 0; grabMouse(); }
-function retry() { boss = { on: false, dead: false, stage: boss.stage, hurt: boss.on ? { plates: boss.plates, glow: boss.glow, heart: boss.heart } : boss.hurt }; enemies = enemies.filter(e => e.kind !== "baby"); bullets = []; shots = []; spawnPlayer(); state = "play"; note = null; grabMouse(); }
-function leave() { if (state !== "win") save(); if (document.pointerLockElement) document.exitPointerLock(); goToMenu(); }
+function retry() { boss = { on: false, dead: false, stage: boss.stage, hurt: boss.on ? { plates: boss.plates, glow: boss.glow, heart: boss.heart } : boss.hurt }; enemies = enemies.filter(e => e.kind !== "baby"); bullets = []; shots = []; spawnPlayer(); state = "play"; note = null; Mods.tell("onStart"); grabMouse(); }
+function leave() { if (state !== "win") save(); Mods.end(); letGo(); if (document.pointerLockElement) document.exitPointerLock(); goToMenu(); }
 
 document.addEventListener("pointerlockchange", () => {
   captured = document.pointerLockElement === canvas;
@@ -2299,12 +2596,15 @@ addEventListener("mousemove", e => {
   else { stickX = clamp(e.clientX / innerWidth * 2 - 1, -1, 1); stickY = clamp(e.clientY / innerHeight * 2 - 1, -1, 1); }
 });
 canvas.addEventListener("mousedown", e => {
-  if (!inStation) return;
+  if (!inStation || upright()) return;
   if (e.button === 2) { wakeAudio(); startLaser(); return; }
   if (e.button !== 0) return;
   wakeAudio();
-  if (state === "play") { firing = true; if (!captured) grabMouse(); }
-  else if (state === "pause") resume();
+  if (touching && state === "play") return;                               // fingers have their own events
+  const spot = state === "play" ? null : spotAt(e, touching ? 0.5 : 0);
+  if (spot) spot.go();
+  else if (state === "play") { firing = true; if (!captured) grabMouse(); }
+  else if (state === "pause") { if (!touching) resume(); }
   else if (state === "dead" && deadFor > 0.9) retry();
   else if (state === "win") leave();
 });
@@ -2317,7 +2617,7 @@ const HOLD = ["KeyW", "KeyA", "KeyS", "KeyD", "KeyR", "ShiftLeft", "ShiftRight",
 function keyDown(e) {
   const c = e.code;
   if (HOLD.includes(c)) { if (state === "play") keys.add(c); e.preventDefault(); return true; }
-  if (c === "Tab") { e.preventDefault(); if (!e.repeat) { if (state === "play") { state = "map"; keys.clear(); firing = false; } else if (state === "map") { state = "play"; mouseX = mouseY = 0; } } return true; }
+  if (c === "Tab") { e.preventDefault(); if (!e.repeat) { if (state === "play") openMap(); else if (state === "map") closeMap(); } return true; }
   if (e.repeat) return true;
   if (c === "Enter" || c === "NumpadEnter") { if (state === "dead" && deadFor > 0.9) retry(); else if (state === "win") leave(); else if (state === "pause") resume(); }
   else if (c === "KeyP") { if (state === "play") pauseS(); else if (state === "pause") resume(); }
@@ -2327,7 +2627,8 @@ function keyDown(e) {
   else if (c === "KeyV") { cockpit = !cockpit; saveOptions(); }
   else if (c === "KeyI") { flipY = !flipY; saveOptions(); say("UP / DOWN " + (flipY ? "FLIPPED" : "NORMAL")); }
   else if (c === "BracketLeft" || c === "BracketRight") { sensitivity = clamp(Math.round((sensitivity + (c === "BracketLeft" ? -0.1 : 0.1)) * 10) / 10, 0.3, 3); saveOptions(); say("MOUSE SPEED " + Math.round(sensitivity * 100) + "%"); }
-  else if (/^Digit[123]$/.test(c)) { if (state === "map" && done.hangar) picked = ["cargo", "green", "reactor"][c[5] - 1]; }
+  else if (state === "map" && /^Digit[123]$/.test(c)) { if (done.hangar) picked = ["cargo", "green", "reactor"][c[5] - 1]; }
+  else if (state === "play" && Mods.keys().some(k => k.code === c)) Mods.tell("onKey", c.slice(-1));
   else return false;                                                // M and C are shared with Classic
   return true;
 }
@@ -2339,16 +2640,936 @@ function frame(dt) {
   draw(dt);
 }
 
-return { start, saved, frame, keyDown, keyUp,
+/* =====================================================================
+   WHAT MODS CAN DO HERE
+     applyMods()  changes the settings, bugs, donuts, halls and boss above
+     news()       is what a running mod is told, several times a second
+     COMMANDS     is everything a running mod may ask for
+   Mods are written by strangers: nothing they send is used unchecked.
+
+   On the map, X-Y is the plan and Z is height. Mods use it that way too.
+   In here y is height, so positions are swapped on their way in and out.
+   ===================================================================== */
+const swap = p => [p[0], p[2], p[1]];
+const ROOM_KEYS = { hangar: "hangar", hub: "hub", cargo: "cargo", greenhouse: "green", reactor: "reactor", command: "command" };
+const roomName = key => Object.keys(ROOM_KEYS).find(n => ROOM_KEYS[n] === key) || "corridor";
+const MOST_BUGS = 70;
+const bars = new Map();          // extra bars that mods show under SPEED
+
+/* The normal game, kept so that switching a mod off brings everything back. */
+const ORIGINAL = JSON.stringify({ S, KINDS, DONUTS, TOUGH, BOSS, looks: Object.fromEntries(roomList.map(r => [r.key, { name: r.name, color: r.color, lines: r.lines }])) }, (name, value) => name === "mesh" ? undefined : value);
+let changes = [], extras = [];
+function applyMods(list = changes) {
+  const was = JSON.parse(ORIGINAL);
+  changes = list; extras = [];
+  Object.assign(S, was.S); Object.assign(TOUGH, was.TOUGH); Object.assign(BOSS, was.BOSS);
+  for (const [now, then] of [[KINDS, was.KINDS], [DONUTS, was.DONUTS]]) { for (const k in now) delete now[k]; Object.assign(now, then); }
+  for (const k in was.looks) Object.assign(ROOMS[k], was.looks[k]);
+  for (const c of list) {                                  // later mods win
+    Object.assign(S, c.station); Object.assign(BOSS, c.boss); Object.assign(TOUGH, c.tough);
+    for (const k in c.rooms) Object.assign(ROOMS[k], c.rooms[k]);
+    for (const k in c.donuts) DONUTS[k] = { mark: "o", color: WHITE, text: "", gives: {}, ...DONUTS[k], ...c.donuts[k] };
+    for (const k in c.bugs) {
+      const { like, shot, ...rest } = c.bugs[k], from = KINDS[like || k] || KINDS.wasp, kind = { ...from, ...rest };
+      if (shot !== undefined) kind.shot = shot && { wait: [2.4, 3.6], count: 1, burst: 1, speed: 32, damage: 7, spread: 0.06, color: ORANGE, ...from.shot, ...shot };
+      kind.goal = was.KINDS[k] ? was.KINDS[k].goal : undefined;            // nests and generators belong to a mission, new bugs do not
+      if (kind.moves !== "still" && !kind.speed) kind.speed = 12;
+      KINDS[k] = kind;
+    }
+    extras.push(...(c.add || []));
+  }
+  for (const k in KINDS) if (!owns(KINDS, KINDS[k].hatches)) KINDS[k].hatches = "";
+  BIG = BOSS.size;
+  for (const room of roomList) room.polys = roomPolys(room);
+  iceDonuts();
+}
+
+/* Tries places until one has enough free space around it. */
+function findSpace(clear, tryNumber) {
+  let best = null, most = 0.6;
+  for (let n = 0; n < 80 && most < clear; n++) { const p = tryNumber(n), d = space(p); if (d > most) { most = d; best = p; } }
+  return best;
+}
+const somewhereIn = room => inRoom(room, ...ROOMS[room].h.map(h => rand(-1, 1) * (h - 3)));
+/* Lets a bug loose. Bugs that cannot move sit on the nearest wall, unless a place was given. */
+function release(kind, p, fixed) {
+  if (enemies.length >= MOST_BUGS) return;
+  let wall = null;
+  if (KINDS[kind].moves === "still" && !fixed) {
+    const dir = randDir();
+    for (let t = 0; t < 200; t++) { const d = space(p); if (d < 0.2) break; p = add(p, dir, Math.max(0.1, d * 0.9)); }
+    wall = awayFromWall(p); p = add(p, wall, KINDS[kind].size * 0.7);
+  }
+  const e = hatch(kind, whereIs(p).room || lastRoom, p);
+  if (wall) e.m = facing(wall);
+}
+
+const bugNews = e => ({ id: e.tag, kind: e.kind, health: e.hp, size: e.size, at: swap(e.p), far: gap(e.p, player.p), room: roomName(e.room), sees: e.seen });
+function news() {
+  const m = player.m, f = column(m, 2);
+  let wall = 0;                  // free distance straight ahead
+  while (wall < 200) { const d = space(add(player.p, f, wall)); if (d < 0.15) break; wall += Math.max(0.3, d * 0.95); }
+  const bossHealth = boss.stage === 1 ? (boss.plates || []).reduce((a, b) => a + Math.max(0, b), 0) : boss.stage === 2 ? boss.glow : boss.heart;
+  return {
+    time: clockS, room: roomName(whereIs(player.p).room), at: swap(player.p), wall, forward: swap(f), up: swap(column(m, 1)), right: swap(column(m, 0)),
+    speed: len(player.v), shield: player.shield, maxShield: maxShield(), boost: player.boost, maxBoost: maxBoost(), laser: player.laser,
+    powers: { ...power }, missions: Object.keys(done).filter(k => done[k]).map(roomName), deaths: stats.deaths, settings: { ...S },
+    bugs: enemies.filter(e => e.hp > 0).map(bugNews).sort((a, b) => a.far - b.far),
+    boss: boss.on && !boss.dead ? { id: "boss", kind: "boss", stage: boss.stage, health: bossHealth, at: swap(boss.p), far: gap(boss.p, player.p) } : null,
+  };
+}
+
+/* A position sent by a mod. */
+const place = v => Array.isArray(v) && v.length === 3 && v.every(n => typeof n === "number" && isFinite(n)) ? swap(v.map(n => clamp(n, -400, 400))) : null;
+const options = v => v && typeof v === "object" ? v : {};
+let loudAt = 0, loud = 0;
+const quiet = () => { if (Math.abs(clock - loudAt) > 0.1) { loudAt = clock; loud = 0; } return ++loud > 5; };       // at most 5 sounds in a tenth of a second
+const COMMANDS = {
+  say(words, color, small) { say(safeText(words, 60), safeColor(color, WHITE), safeText(small, 90)); },
+  sound(from, to, seconds, kind, volume) {
+    if (quiet()) return;
+    if (typeof from === "string") { if (owns(SFX, from)) SFX[from](); return; }
+    from = safeNumber(from, 20, 8000, 440);
+    tone(from, safeNumber(to, 20, 8000, from), safeNumber(seconds, 0.02, 3, 0.15), ["square", "sawtooth", "triangle", "sine"].includes(kind) ? kind : "square", safeNumber(volume, 0, 1, 0.4));
+  },
+  sparks(at, color, count, power) { if (bits.length < 900) burst(place(at) || player.p, [safeColor(color, YELLOW)], Math.round(safeNumber(count, 1, 80, 20)), safeNumber(power, 1, 40, 10)); },
+  /* A bar under SPEED, for things that recharge. Without a value it disappears. */
+  bar(label, value, most, color, note) {
+    label = safeText(label, 7).toUpperCase();
+    if (value === null || value === undefined) bars.delete(label);
+    else if (bars.has(label) || bars.size < 6) bars.set(label, { value: safeNumber(value, 0, 1e9, 0), most: safeNumber(most, 1e-6, 1e9, 1), color: safeColor(color, PINK), note: safeText(note, 12) });
+  },
+  heal(amount) { player.shield = Math.min(maxShield(), player.shield + safeNumber(amount, 0, 1000, 25)); },
+  hurt(amount) { hurtPlayer(safeNumber(amount, 0, 1000, 10)); },
+  power(name, seconds) { if (owns(power, name)) power[name] = safeNumber(seconds, 0, 120, 6); },
+  refill(what) { if (what === "laser") player.laser = 0; if (what === "boost") player.boost = maxBoost(); if (what === "shield") player.shield = maxShield(); },
+  set(name, value) { if (owns(LIMITS, name)) { const [lo, hi, whole] = LIMITS[name]; value = safeNumber(value, lo, hi, S[name]); S[name] = whole ? Math.round(value) : value; } },
+  spawn(kind, how) {
+    how = options(how); kind = safeText(kind, 20).toLowerCase();
+    if (!owns(KINDS, kind)) return;
+    const near = place(how.at), room = owns(ROOM_KEYS, how.room) ? ROOM_KEYS[how.room] : null, count = Math.round(safeNumber(how.count, 1, 12, 1));
+    for (let i = 0; i < count && enemies.length < MOST_BUGS; i++) {
+      const p = findSpace(near ? 1 : KINDS[kind].size + 1.5, n => near ? add(near, randDir(), n * 0.25 + (count > 1 ? 2 : 0)) : room ? somewhereIn(room) : add(player.p, randDir(), rand(16, 34)));
+      if (p) release(kind, p, near);
+    }
+  },
+  hit(id, damage) {
+    damage = safeNumber(damage, 0, 10000, 1);
+    if (id === "boss") { const w = boss.on && !boss.dead && weakSpots()[0]; if (w) hitBoss(bossAt(w.at), damage); return; }
+    const e = enemies.find(e => e.tag === id);
+    if (e) hitBug(e, damage);
+  },
+  /* An explosion: hurts every bug inside it, never you. */
+  blast(at, size, damage, color) {
+    const p = place(at) || player.p;
+    size = safeNumber(size, 1, 60, 10); damage = safeNumber(damage, 0, 10000, 10); color = safeColor(color, ORANGE);
+    if (bits.length < 900) burst(p, [color, WHITE, YELLOW], Math.round(Math.min(90, 20 + size * 3)), size * 1.6);
+    if (!quiet()) SFX.boom();
+    shakeS = Math.max(shakeS, 0.2);
+    for (const e of [...enemies]) if (gap(e.p, p) < size + e.size) hitBug(e, damage);
+    const w = boss.on && !boss.dead && weakSpots().find(w => gap(bossAt(w.at), p) < size + w.r * BIG);
+    if (w) hitBoss(bossAt(w.at), damage);
+  },
+  /* One extra bullet. angle: degrees to the right, tilt: degrees up. */
+  shoot(how) {
+    how = options(how);
+    if (bullets.length > 400) return;
+    const a = safeNumber(how.angle, -180, 180, 0) * Math.PI / 180, b = safeNumber(how.tilt, -90, 90, 0) * Math.PI / 180;
+    const dir = turn(player.m, [Math.sin(a) * Math.cos(b), Math.sin(b), Math.cos(a) * Math.cos(b)]);
+    bullets.push({ p: add(player.p, dir, 1.6), dir, life: safeNumber(how.seconds, 0.05, 5, 1.2), target: how.homing && target ? target.e : null, speed: safeNumber(how.speed, 10, 200, S.bulletSpeed), damage: safeNumber(how.damage, 0, 10000, 1), color: safeColor(how.color, PINK) });
+  },
+  push(direction, power) { const d = place(direction); if (d) player.v = add(player.v, unit(d), safeNumber(power, 0, 150, 40)); },
+  move(at) { const p = place(at); if (p && space(p) >= S.shipRadius) { player.p = p; player.v = [0, 0, 0]; } },
+};
+/* When you are not flying, a mod can still talk but not act. */
+function obey(wish) {
+  if (!Array.isArray(wish) || !owns(COMMANDS, wish[0]) || (state !== "play" && !["say", "sound", "bar", "sparks"].includes(wish[0]))) return;
+  COMMANDS[wish[0]](...wish.slice(1, 7));
+}
+
+return { start, saved, frame, keyDown, keyUp, trigger, flying: () => state === "play", pause: pauseS, hold(code, down) { if (down) keys.add(code); else keys.delete(code); },
+  /* for mods */
+  applyMods, obey, news, bars, LIMITS, ROOM_KEYS, commands: Object.keys(COMMANDS), kinds: Object.keys(KINDS), donuts: Object.keys(DONUTS).filter(k => k !== "train"),
   /* used only for testing from the browser console */
-  test: { get s() { return { state, done, gone, boss, player, enemies, donuts, crystals, bullets, shots, power, stats, target, lastRoom, entry, trained, eye, captured, note }; },
-    set state(v) { state = v; }, set entry(v) { entry = v; }, tick, draw, space, whereIs, waypoint, mission, route, canSee, ROOMS, CORRIDORS, DOORS, keys, facing, column, weakSpots, toWorld, complete, hurtPlayer, inRoom, enemiesOff() { enemies = []; }, fire(v) { firing = v; }, startLaser, retry, hitBug, leadPoint } };
+  test: { get s() { return { state, done, gone, boss, player, enemies, donuts, crystals, bullets, shots, bits, power, stats, target, lastRoom, entry, trained, eye, captured, note, picked, attack, owedShots }; },
+    set state(v) { state = v; }, set entry(v) { entry = v; }, tick, draw, space, whereIs, waypoint, mission, route, canSee, ROOMS, CORRIDORS, DOORS, S, KINDS, DONUTS, BOSS, TOUGH, keys, facing, column, weakSpots, toWorld, complete, hurtPlayer, inRoom, enemiesOff() { enemies = []; }, fire(v) { firing = v; }, startLaser, retry, hitBug, leadPoint } };
 })();
+</script>
+
+<script>
+"use strict";
+/* =====================================================================
+   MODS - small text files, written by anyone, that change the game
+
+   A mod calls  mod({ ... })  and lists what it changes. It can also have
+   functions such as onKill, which run while you fly.
+
+   Nobody checks a mod before you install it, so the game never trusts it:
+     1. SANDBOX  Its code runs in a Worker (a separate thread) inside a
+                 hidden frame without a name, without storage and without
+                 internet. All it can do is send messages to the game.
+     2. CHECK    Every message is checked: only names that exist, only
+                 numbers within limits.
+     3. STOP     If a mod crashes, gets stuck or floods the game with
+                 messages, that mod is stopped and the game goes on.
+   ===================================================================== */
+const Mods = (() => {
+
+/* ---------- 1. The sandbox ---------- */
+
+/* This function runs in the hidden frame. It keeps one Worker per mod. */
+function frameSide() {
+  const workers = {};
+  addEventListener("message", e => {
+    const { id, code } = e.data, [port, trouble] = e.ports;
+    if (workers[id]) { workers[id].terminate(); delete workers[id]; }
+    if (!code) return;
+    const start = url => {
+      const worker = workers[id] = new Worker(url);
+      worker.onerror = x => { x.preventDefault(); trouble.postMessage({ error: x.message || "this browser cannot run mods", line: x.lineno }); };
+      worker.postMessage(0, [port]);
+    };
+    try { start(URL.createObjectURL(new Blob([code], { type: "text/javascript" }))); }
+    catch {                      // some browsers only allow the second way
+      try { start("data:text/javascript;charset=utf-8," + encodeURIComponent(code)); } catch { trouble.postMessage({ error: "this browser cannot run mods" }); }
+    }
+  });
+}
+
+/* This function runs in the Worker, just before the mod's own text. */
+function modSide(commands) {
+  const game = {};               // what every function of a mod receives
+  let port = null, about = null, timers = [], wishes = [], due = false;
+  const lineOf = x => { const at = /blob:[^\s)]*?:(\d+):\d+/.exec(x && x.stack || ""); return at ? Number(at[1]) : 0; };
+  const fail = x => port.postMessage({ error: String(x && x.message || x), line: lineOf(x) });
+  const ask = wish => {
+    wishes.push(JSON.parse(JSON.stringify(wish)));
+    if (!due) { due = true; setTimeout(() => { due = false; if (wishes.length) port.postMessage({ wishes: wishes.splice(0) }); }, 0); }
+  };
+  for (const name of commands) game[name] = (...what) => ask([name, ...what]);
+  game.hit = (bug, damage) => ask(["hit", bug && bug.id !== undefined ? bug.id : bug, damage]);
+  game.after = (seconds, run) => { timers.push({ at: game.time + seconds, run }); };
+  game.every = (seconds, run) => { timers.push({ at: game.time + seconds, run, again: Math.max(0.1, seconds) }); };
+  game.ahead = far => game.at.map((v, i) => v + game.forward[i] * Math.min(far, Math.max(0, game.wall - 1)));
+  game.distance = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+  game.random = (from, to) => from + Math.random() * (to - from);
+  game.pick = list => list[Math.floor(Math.random() * list.length)];
+
+  self.mod = what => { if (about) throw new Error("mod(...) can only be used once in a file"); about = what; };
+  self.addEventListener("unhandledrejection", e => fail(e.reason));
+  self.addEventListener("message", first => {
+    if (port) return;
+    port = first.ports[0];
+    if (!about || typeof about !== "object") { fail("it has no mod({ ... }) in it"); return; }
+    port.onmessage = e => {
+      Object.assign(game, e.data.state);
+      try {
+        for (const [name, what] of e.data.events) {
+          if (name === "onStart") timers = [];
+          if (typeof about[name] === "function") about[name](game, what);
+        }
+        for (const t of [...timers]) if (t.at <= game.time) {
+          if (t.again) t.at = game.time + t.again; else timers.splice(timers.indexOf(t), 1);
+          t.run(game);
+        }
+      } catch (x) { fail(x); }
+      port.postMessage({ done: true, wishes: wishes.splice(0) });
+    };
+    try { port.postMessage({ ready: JSON.stringify(about), hooks: Object.keys(about).filter(k => typeof about[k] === "function") }); } catch (x) { fail(x); }
+  });
+}
+
+const BEFORE = `"use strict";(${modSide})(${JSON.stringify(Station.commands)});\n`, LINES = BEFORE.split("\n").length - 1;
+let hidden = null, launched = 0;
+function openFrame() {
+  return hidden = hidden || new Promise(ready => {
+    const f = document.createElement("iframe");
+    f.setAttribute("sandbox", "allow-scripts"); f.hidden = true;
+    f.srcdoc = `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob: data:; worker-src blob: data:"><script>(${frameSide})()<\/script>`;
+    f.onload = () => ready(f.contentWindow);
+    document.body.append(f);
+  });
+}
+/* Starts a mod's code. hear() gets its messages, box.send() and box.stop() control it. */
+async function launch(code, hear) {
+  const host = await openFrame(), id = ++launched, talk = new MessageChannel(), trouble = new MessageChannel();
+  for (const c of [talk, trouble]) c.port1.onmessage = e => { if (e.data && typeof e.data === "object") hear(e.data); };
+  host.postMessage({ id, code: BEFORE + code }, "*", [talk.port2, trouble.port2]);
+  return { send: m => talk.port1.postMessage(m), stop() { host.postMessage({ id }, "*"); talk.port1.close(); trouble.port1.close(); } };
+}
+const complaint = m => safeText(m.error, 140).replace(/^Uncaught (\w*Error: )?/, "") + (m.line > LINES ? ` (line ${m.line - LINES})` : "");
+
+/* Runs a mod just long enough to hear what it wants to change. */
+function read(code) {
+  return new Promise((ok, fail) => {
+    let box = null, over = false;
+    const end = (how, what) => { if (over) return; over = true; clearTimeout(limit); if (box) box.stop(); how(what); };
+    const limit = setTimeout(() => end(fail, "it takes too long to start"), 4000);
+    launch(code, m => { if (m.error) end(fail, complaint(m)); else if (typeof m.ready === "string") m.ready.length > 500000 ? end(fail, "it is too big") : end(ok, m); }).then(b => { box = b; if (over) box.stop(); });
+  });
+}
+
+/* ---------- 2. Checking what a mod wants to change ---------- */
+const HOOKS = ["onStart", "onTick", "onKey", "onShoot", "onLaser", "onKill", "onHurt", "onDonut", "onRoom", "onMission", "onBoss", "onDead", "onWin"];
+const FREE_KEYS = "BFGHJKLNOTUXYZ0123456789";
+const LOOKS = ["colors", "symbols", "ship", "rooms"];                  // changing only these is fair play
+
+/* The known name that looks most like a wrong one, to give useful hints. */
+function closest(word, names) {
+  const steps = (a, b) => {                                          // how many letters are different
+    let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const next = [i];
+      for (let j = 1; j <= b.length; j++) next[j] = Math.min(row[j] + 1, next[j - 1] + 1, row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      row = next;
+    }
+    return row[b.length];
+  };
+  word = String(word).toLowerCase().slice(0, 24);
+  const [far, name] = names.map(n => [steps(word, n.toLowerCase()), n]).sort((a, b) => a[0] - b[0])[0];
+  return far <= Math.max(2, word.length / 3) ? ` Did you mean ${name}?` : "";
+}
+
+function check(raw, hooks) {
+  const problems = [], change = {}, keys = [];
+  const oops = (where, what) => { problems.push(safeText(where + " " + what, 200)); };
+  const isThing = v => !!v && typeof v === "object" && !Array.isArray(v);
+  const put = (thing, name, value) => { if (value !== undefined) thing[name] = value; };
+
+  /* Small checks. Each returns a safe value, or undefined after adding a problem. */
+  const number = (v, lo, hi, at, whole) => {
+    if (typeof v !== "number" || !isFinite(v)) { oops(at, "should be a number."); return undefined; }
+    if (v < lo || v > hi) oops(at, `can only be from ${lo} to ${hi}.`);
+    v = clamp(v, lo, hi);
+    return whole ? Math.round(v) : v;
+  };
+  const words = (v, most, at) => {
+    if (typeof v !== "string") oops(at, "should be text between quotes.");
+    else if (/[^ -~]/.test(v)) oops(at, "has letters the game cannot draw. Use English letters.");
+    else if (v.length > most) oops(at, `is too long, ${most} letters at most.`);
+    return safeText(typeof v === "string" ? v : "", most) || undefined;
+  };
+  const color = (v, at) => { const i = safeColor(v, -1); if (i >= 0) return i; oops(at, `"${safeText(v, 20)}" is not a color name.` + closest(v, COLOR_NAMES)); return undefined; };
+  const oneOf = (v, names, at) => { v = String(v).toLowerCase(); if (names.includes(v)) return v; oops(at, `cannot be "${safeText(v, 20)}".` + (closest(v, names) || ` Use ${names.join(", ")}.`)); return undefined; };
+  const point = (v, most, at) => { if (Array.isArray(v) && v.length === 3 && v.every(n => typeof n === "number" && isFinite(n))) return v.map(n => clamp(n, -most, most)); oops(at, "should be three numbers, like [0, 5, 10]."); return undefined; };
+  /* Goes through { name: value, ... } where only some names are allowed. */
+  const walk = (thing, names, at, use) => {
+    if (!isThing(thing)) return oops(at, "should look like { name: value }.");
+    for (const k of Object.keys(thing)) { const here = at ? at + "." + k : k; if (names.includes(k)) use(k, thing[k], here); else oops(here, "is not something a mod can change." + closest(k, names)); }
+  };
+  const settings = (thing, limits, at) => { const got = {}; walk(thing, Object.keys(limits), at, (k, v, here) => put(got, k, number(v, limits[k][0], limits[k][1], here, limits[k][2]))); return got; };
+  /* Goes through { anyName: { ... }, ... } where the mod makes up the names. */
+  const named = (thing, most, at, use) => {
+    if (!isThing(thing)) return oops(at, "should look like { name: { ... } }.");
+    Object.keys(thing).forEach((k, i) => {
+      const name = k.toLowerCase(), here = at + "." + k;
+      if (i >= most) oops(here, `is too much, ${most} at most.`);
+      else if (!/^[a-z][a-z0-9_]{0,15}$/.test(name) || name in {} || name === "train") oops(here, "is not a good name. Use up to 16 letters and numbers.");
+      else use(name, thing[k], here);
+    });
+  };
+
+  /* Turns a list of simple parts into meshes and lines that the game can draw. */
+  const build = (parts, at) => {
+    if (!Array.isArray(parts) || !parts.length) { oops(at, "should be a list of parts."); return undefined; }
+    const round = { v: [], n: [], f: [] }, flat = { v: [], n: null, f: [] }, lines = [], inks = [];
+    let solids = 0, reach = 0;
+    parts.forEach((part, i) => {
+      const here = `${at}[${i}]`, kind = ["ball", "box", "ring", "sheet", "line"].filter(k => isThing(part) && owns(part, k));
+      if (kind.length !== 1) return oops(here, "needs one of these: ball, box, ring, sheet or line.");
+      if (kind[0] === "line" ? lines.length >= 24 : solids >= 16) return oops(here, "is too much. A model can have 16 solid parts and 24 lines.");
+      const p = { at: [0, 0, 0], turn: [0, 0, 0], color: WHITE, thick: 0.2, wiggle: 0 };
+      walk(part, [kind[0], "at", "turn", "color", ...(kind[0] === "ball" ? ["stripes"] : kind[0] === "line" ? ["thick", "wiggle"] : [])], here, (k, v, where) => {
+        if (k === "at") put(p, k, point(v, 12, where));
+        else if (k === "turn") put(p, k, point(v, 360, where));
+        else if (k === "color" || k === "stripes") put(p, k, color(v, where));
+        else if (k === "thick") put(p, k, number(v, 0.03, 3, where));
+        else if (k === "wiggle") put(p, k, number(v, 0, 3, where));
+        else if (k === "ball" || k === "box") put(p, "size", typeof v === "number" ? Array(3).fill(number(v, 0.05, 20, where)) : (point(v, 20, where) || [1, 1, 1]).map(n => Math.max(0.05, n)));
+        else if (k === "ring") put(p, "ring", Array.isArray(v) && v.length === 2 ? [number(v[0], 0.2, 20, where), number(v[1], 0.05, 8, where)] : oops(where, "should be two numbers: [width, thickness]."));
+        else {
+          const list = Array.isArray(v) ? v.slice(0, 12).map((q, n) => point(q, 12, `${where}[${n}]`)) : [];
+          if (list.includes(undefined)) return;
+          if (list.length < (k === "line" ? 2 : 3)) oops(where, k === "line" ? "should be two points: [[0, 0, 0], [0, 0, 5]]." : "should be a list of 3 points or more."); else p.points = list;
+        }
+      });
+      const [a, b, c] = p.turn.map(v => v * Math.PI / 180), m = mul(rotY(b), mul(rotX(-a), rotZ(-c)));
+      const turned = (x, y, z) => [m[0]*x + m[1]*y + m[2]*z, m[3]*x + m[4]*y + m[5]*z, m[6]*x + m[7]*y + m[8]*z], placed = v => turned(...v).map((c, k) => c + p.at[k]);
+      let mesh = null;
+      if (kind[0] === "ball" && p.size) mesh = makeBlob(p.size[0] / 2, p.size[1] / 2, p.size[2] / 2, p.stripes === undefined ? p.color : i => i % 3 === 1 ? p.stripes : p.color, 10, 7);
+      if (kind[0] === "box" && p.size) { mesh = makeCube(); mesh.v = mesh.v.map((v, i) => v * p.size[i % 3] / 2); mesh.f = mesh.f.map(f => [f[0], f[1], f[2], p.color]); }
+      if (kind[0] === "ring" && p.ring && !p.ring.includes(undefined)) { mesh = makeDonut(p.ring[0] / 2, p.ring[1] / 2, 16, 7); mesh.f = mesh.f.map(f => [f[0], f[1], f[2], p.color]); }
+      if (kind[0] === "sheet" && p.points) mesh = makeFan(p.points, p.color);
+      if (kind[0] === "line" && p.points) { lines.push({ a: placed(p.points[0]), b: placed(p.points[1]), thick: p.thick, color: p.color, wiggle: p.wiggle }); inks.push(p.color); }
+      if (!mesh) return;
+      const into = mesh.n ? round : flat, first = into.v.length / 3;
+      for (let i = 0; i < mesh.v.length; i += 3) {
+        const q = placed(mesh.v.slice(i, i + 3));
+        into.v.push(...q); reach = Math.max(reach, Math.hypot(...q));
+        if (mesh.n) into.n.push(...turned(...mesh.n.slice(i, i + 3)));
+      }
+      for (const [a, b, c, ink] of mesh.f) into.f.push([a + first, b + first, c + first, ink]);
+      solids++; inks.unshift(p.color);
+    });
+    if (!solids && !lines.length) return undefined;
+    if (!solids) reach = Math.max(...lines.flatMap(l => [Math.hypot(...l.a), Math.hypot(...l.b)]));
+    return { meshes: [round, flat].filter(m => m.f.length), lines, natural: Math.max(0.4, reach * 0.8), inks: [...new Set(inks)].slice(0, 3) };
+  };
+
+  const shot = (v, at) => {
+    if (v === false || v === null) return null;
+    const got = {};
+    walk(v, ["every", "count", "burst", "speed", "damage", "spread", "color"], at, (k, x, here) => {
+      if (k === "every") { const s = number(x, 0.1, 60, here); if (s) got.wait = [s * 0.8, s * 1.2]; }
+      else if (k === "color") put(got, k, color(x, here));
+      else put(got, k, number(x, ...{ count: [1, 12], burst: [1, 10], speed: [5, 120], damage: [0, 1000], spread: [0, 1] }[k], here, k === "count" || k === "burst"));
+    });
+    return got;
+  };
+  const describe = g => [g.shield && "SHIELD +" + g.shield, g.force && `FORCE FIELD ${g.force}S`, g.boost && `FREE BOOST ${g.boost}S`, g.triple && `TRIPLE SHOT ${g.triple}S`, g.slow && `TIME SLOWED ${g.slow}S`, g.laser && "LASER READY"].filter(Boolean).join("  ");
+
+  /* One function for everything a mod can contain. They run in this order. */
+  const info = { name: "", author: "", about: "" };
+  let bugNames = [...Station.kinds], donutNames = [...Station.donuts];
+  const SECTIONS = {
+    name(v, at) { info.name = (words(v, 28, at) || "").trim(); },
+    author(v, at) { info.author = (words(v, 24, at) || "").trim(); },
+    about(v, at) { info.about = words(v, 300, at) || ""; },
+    colors(v, at) {
+      change.colors = {};
+      walk(v, COLOR_NAMES, at, (k, x, here) => {
+        const code = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(x);
+        if (!code) return oops(here, "should be a color code like \"#ff8800\".");
+        const six = code[1].length === 3 ? code[1].replace(/./g, "$&$&") : code[1];
+        let rgb = [0, 2, 4].map(i => parseInt(six.slice(i, i + 2), 16));
+        const bright = Math.max(...rgb);
+        if (bright < 90) { rgb = rgb.map(v => bright ? Math.round(v * 90 / bright) : 90); oops(here, "is too dark to see, so it is made brighter."); }       // or the menus would disappear
+        change.colors[COLOR_NAMES.indexOf(k)] = rgb;
+      });
+    },
+    symbols(v, at) {
+      v = words(v, 60, at) || "";
+      if (v.length < 2) return oops(at, "needs at least 2 symbols, from dark to bright.");
+      change.symbols = Array.from({ length: 12 }, (_, i) => v[Math.floor(i * v.length / 12)]).join("");
+    },
+    ship(v, at) {
+      const got = change.ship = {};
+      walk(v, ["color", "trim", "size", "parts"], at, (k, x, here) => { if (k === "size") put(got, k, number(x, 0.3, 3, here)); else if (k === "parts") put(got, "model", build(x, here)); else put(got, k, color(x, here)); });
+    },
+    rooms(v, at) {
+      change.rooms = {};
+      walk(v, Object.keys(Station.ROOM_KEYS), at, (room, x, here) => { const got = change.rooms[Station.ROOM_KEYS[room]] = {}; walk(x, ["name", "color", "lines"], here, (k, y, there) => put(got, k, k === "name" ? (words(y, 14, there) || "HALL").toUpperCase() : color(y, there))); });
+    },
+    station(v, at) { change.station = settings(v, Station.LIMITS, at); },
+    classic(v, at) { change.classic = settings(v, CFG_LIMITS, at); },
+    boss(v, at) {
+      const got = change.boss = {}, tough = change.tough = {};
+      walk(v, ["name", "color", "size", "speed", "shell", "back", "heart"], at, (k, x, here) => {
+        if (k === "name") put(got, k, (words(x, 24, here) || "THE BOSS").toUpperCase());
+        else if (k === "color") put(got, "tint", color(x, here));
+        else if (k === "size") put(got, k, number(x, 0.7, 1.8, here));
+        else if (k === "speed") put(got, k, number(x, 0.3, 3, here));
+        else put(tough, { shell: "plate", back: "glow", heart: "heart" }[k], number(x, 1, 5000, here));
+      });
+    },
+    bugs(v, at) {
+      change.bugs = {};
+      const all = [...Station.kinds, ...(isThing(v) ? Object.keys(v).map(k => k.toLowerCase()) : [])];
+      named(v, 12, at, (name, x, here) => {
+        const got = {};
+        walk(x, ["like", "health", "size", "speed", "ram", "color", "moves", "shot", "hatches", "parts"], here, (k, y, there) => {
+          if (k === "like") put(got, k, oneOf(y, bugNames, there));
+          else if (k === "health") put(got, "hp", number(y, 1, 10000, there));
+          else if (k === "size") put(got, k, number(y, 0.4, 7, there));
+          else if (k === "speed") put(got, k, number(y, 0, 60, there));
+          else if (k === "ram") put(got, k, number(y, 0, 1000, there));
+          else if (k === "color") put(got, "tint", color(y, there));
+          else if (k === "moves") put(got, k, oneOf(y, ["fly", "rush", "still"], there));
+          else if (k === "hatches") put(got, k, y === false ? "" : oneOf(y, all, there));
+          else if (k === "shot") put(got, k, shot(y, there));
+          else put(got, "model", build(y, there));
+        });
+        if (got.model) { got.natural = got.model.natural; got.colors = got.model.inks; if (got.size === undefined) got.size = got.natural; }
+        else if (got.tint !== undefined) got.colors = [got.tint, WHITE];
+        if (!Station.kinds.includes(name) && !got.like) got.like = "wasp";
+        change.bugs[name] = got; bugNames.push(name);
+      });
+    },
+    donuts(v, at) {
+      change.donuts = {};
+      named(v, 8, at, (name, x, here) => {
+        const got = {};
+        walk(x, ["mark", "color", "text", "gives"], here, (k, y, there) => {
+          if (k === "mark") { if (typeof y === "string" && /^[!-~]$/.test(y)) got.mark = y; else oops(there, "should be one symbol, like \"$\"."); }
+          else if (k === "color") put(got, k, color(y, there));
+          else if (k === "text") got.text = (words(y, 50, there) || "").toUpperCase();
+          else { got.gives = {}; walk(y, ["shield", "force", "boost", "triple", "slow", "laser"], there, (g, z, last) => put(got.gives, g, g === "laser" ? !!z : number(z, 0, g === "shield" ? 1000 : 120, last))); }
+        });
+        if (got.gives && got.text === undefined) got.text = describe(got.gives);
+        change.donuts[name] = got; donutNames.push(name);
+      });
+    },
+    add(v, at) {
+      change.add = [];
+      if (!Array.isArray(v)) return oops(at, "should be a list: [ { ... }, { ... } ].");
+      if (v.length > 60) oops(at, "is too long, only the first 60 are used.");
+      v.slice(0, 60).forEach((x, i) => {
+        const got = { count: 1 }, here = `${at}[${i}]`;
+        walk(x, ["bug", "donut", "room", "at", "count"], here, (k, y, there) => {
+          if (k === "bug") put(got, k, oneOf(y, bugNames, there)); else if (k === "donut") put(got, k, oneOf(y, donutNames, there));
+          else if (k === "room") { const r = oneOf(y, Object.keys(Station.ROOM_KEYS), there); if (r) got.room = Station.ROOM_KEYS[r]; }
+          else if (k === "at") put(got, k, point(y, 60, there)); else put(got, k, number(y, 1, 20, there, true));
+        });
+        if (!isThing(x)) return;
+        if (!owns(x, "bug") && !owns(x, "donut")) oops(here, "needs a bug or a donut.");
+        else if (!owns(x, "room")) oops(here, "needs a room.");
+        else if (got.room && (got.bug || got.donut)) change.add.push(got);
+      });
+    },
+    keys(v, at) {
+      if (!isThing(v)) return oops(at, "should look like { B: \"BOMB\" }.");
+      for (const k of Object.keys(v).slice(0, 4)) {
+        const key = k.toUpperCase(), label = (words(v[k], 10, at + "." + k) || key).toUpperCase();
+        if (key.length === 1 && FREE_KEYS.includes(key)) keys.push({ key, code: (key >= "A" ? "Key" : "Digit") + key, label });
+        else oops(at + "." + k, "is used by the game. Free keys: B F G H J K L N O T U X Y Z and 0 to 9.");
+      }
+    },
+  };
+  walk(raw, Object.keys(SECTIONS), "", () => {});                      // complains about names that do not exist
+  for (const k in SECTIONS) if (owns(raw, k)) SECTIONS[k](raw[k], k);
+  if (!info.name) throw new Error("it needs a name: mod({ name: \"MY MOD\", ... })");
+  hooks = (Array.isArray(hooks) ? hooks : []).map(h => safeText(h, 30));
+  for (const h of hooks) if (!HOOKS.includes(h)) oops(h, "is never used by the game." + closest(h, HOOKS));
+  hooks = hooks.filter(h => HOOKS.includes(h));
+  if (hooks.includes("onKey") && !keys.length) oops("onKey", "needs a list of keys, like keys: { B: \"BOMB\" }.");
+  return { ...info, author: info.author || "somebody", change, hooks, keys, problems, fair: !hooks.length && Object.keys(change).every(k => LOOKS.includes(k)) };
+}
+
+/* ---------- 3. The list of mods ---------- */
+const STORE = "donut-run-mods";
+const LOOK = { palette: PALETTE.map(c => [...c]), ramp: RAMP, ship: SHIP, cfg: { ...CFG } };       // the normal game
+let list = [], loading = true;
+const idOf = m => (m.example ? "example: " : "") + m.name + " | " + m.author;
+
+async function examine(m) {
+  Object.assign(m, { known: true, error: "", trouble: "", change: null, hooks: [], keys: [], problems: [], about: "", fair: true });
+  try { const { ready, hooks } = await read(m.text); Object.assign(m, check(JSON.parse(ready), hooks)); }
+  catch (why) { m.error = safeText(why && why.message || why, 200); }
+}
+function saveList() {
+  try { localStorage.setItem(STORE, JSON.stringify({ on: list.filter(m => m.on).map(idOf), files: list.filter(m => !m.example).map(m => ({ name: m.name, author: m.author, text: m.text })) })); return true; }
+  catch { return false; }
+}
+/* Changes the game according to all mods that are on. Later ones win. */
+function apply() {
+  const on = list.filter(m => m.on && m.change), all = on.map(m => m.change);
+  LOOK.palette.forEach((c, i) => { PALETTE[i] = c; });
+  RAMP = LOOK.ramp; SHIP = LOOK.ship; Object.assign(CFG, LOOK.cfg);
+  for (const c of all) {
+    for (const i in c.colors) PALETTE[i] = c.colors[i];
+    if (c.symbols) RAMP = c.symbols;
+    if (c.ship) SHIP = c.ship.model ? { ...c.ship.model, scale: c.ship.size || 1 }
+      : { meshes: [makeShip(c.ship.color === undefined ? GREEN : c.ship.color, c.ship.trim === undefined ? WHITE : c.ship.trim)], lines: [], scale: 0.78 * (c.ship.size || 1) };
+    Object.assign(CFG, c.classic);
+  }
+  repaint();
+  Station.applyMods(all);
+  saveBest(); loadBest(fair() ? "donut-run-best" : "donut-run-best-mods");
+}
+const fair = () => list.every(m => !m.on || !m.change || m.fair);
+
+async function boot() {
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(STORE)); } catch {}
+  const on = saved && Array.isArray(saved.on) && !location.hash.includes("no-mods") ? saved.on : [], files = saved && Array.isArray(saved.files) ? saved.files : [];
+  list = [...document.querySelectorAll("script[type='text/x-donut-mod']")].map(s => ({ example: true, name: s.dataset.name, author: "DONUT RUN", text: s.textContent.trim() + "\n" }));
+  for (const f of files) if (f && typeof f.text === "string") list.push({ example: false, name: safeText(f.name, 28), author: safeText(f.author, 24), text: f.text });
+  for (const m of list) m.on = on.includes(idOf(m));
+  await Promise.all(list.filter(m => m.on).map(examine));
+  for (const m of list) if (m.error) m.on = false;
+  apply();
+  loading = false;
+}
+
+/* Two mods with the same name would get in each other's way. */
+function onlyOne(m) {
+  const others = list.filter(o => o !== m && o.on && o.name === m.name);
+  for (const o of others) o.on = false;
+  return others.length > 0;
+}
+async function toggle(m) {
+  sure = null; message = null;
+  if (!m.known) await examine(m);
+  if (m.error) { m.on = false; message = ["This mod has a mistake in it, so it cannot be switched on.", RED]; }
+  else m.on = !m.on;
+  if (m.on && onlyOne(m)) message = [`The other ${m.name} is switched off now.`, YELLOW];
+  saveList(); apply();
+}
+async function install(files) {
+  if (inStation || (mode !== "title" && mode !== "mods")) return;       // only from the menus
+  open();
+  for (const file of files.slice(0, 20)) {
+    const wrong = why => { message = [`${safeText(file.name, 40)} was not installed: ${why}`, RED]; };
+    if (file.size > 200000) { wrong("the file is too big to be a mod."); continue; }
+    if (list.length >= 60) { wrong("there are too many mods. Remove some first."); continue; }
+    const m = { example: false, on: true, text: await file.text() };
+    message = ["Reading " + safeText(file.name, 40) + " ...", YELLOW];
+    await examine(m);
+    if (m.error) { wrong(m.error); continue; }
+    const old = list.findIndex(o => idOf(o) === idOf(m));
+    if (old >= 0) list[old] = m; else list.push(m);
+    pick = list.indexOf(m); onlyOne(m);
+    const n = m.problems.length, kept = saveList();
+    message = !kept ? [m.name + " works now, but this browser could not save it for next time.", ORANGE]
+      : n ? [`${m.name} is installed, but ${n === 1 ? "one thing" : n + " things"} in it will not work.`, ORANGE] : [m.name + (old >= 0 ? " is updated and on." : " is installed and on."), GREEN];
+    apply();
+  }
+}
+function remove(m) {
+  if (m.example) return;
+  if (sure !== m) { sure = m; return; }                                  // ask once more
+  sure = null; list = list.filter(o => o !== m); message = [m.name + " is removed.", GREY];
+  saveList(); apply();
+}
+function saveFile(m) {
+  const a = document.createElement("a"), url = URL.createObjectURL(new Blob([m.text], { type: "text/plain" }));
+  a.href = url; a.download = m.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") + ".mod.txt";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  message = [`Saved as ${a.download}. Change it in any text editor and install it again.`, GREEN];
+}
+const chooser = document.createElement("input");
+chooser.type = "file"; chooser.multiple = true; chooser.accept = ".txt,.mod,.js,text/plain,text/javascript";
+chooser.style.cssText = "position: fixed; left: -99px; width: 1px; height: 1px; opacity: 0"; chooser.tabIndex = -1;
+document.body.append(chooser);                                           // iPhones ignore it unless it is part of the page
+chooser.addEventListener("change", () => { const files = [...chooser.files]; chooser.value = ""; if (files.length) install(files); });
+
+/* ---------- 4. The MODS screen ---------- */
+let pick = 0, scroll = 0, message = null, sure = null, dropping = -1e9;
+async function open() {
+  mode = "mods"; sure = null; message = null;
+  for (const m of list) if (!m.known) await examine(m);
+}
+const guide = () => window.open("how-to-make-mods.html", "_blank", "noopener");
+function wrap(str, width) {
+  const lines = [""];
+  for (const word of str.replace(new RegExp(`\\S{${width}}`, "g"), "$& ").split(" ")) {
+    const longer = (lines[lines.length - 1] + " " + word).trim();
+    if (longer.length > width) lines.push(word); else lines[lines.length - 1] = longer;
+  }
+  return lines;
+}
+function summary(m) {
+  const c = m.change, n = thing => Object.keys(thing || {}).length, some = (count, one, more) => count ? `${count} ${count === 1 ? one : more}` : "";
+  const fresh = Object.keys(c.bugs || {}).filter(k => !Station.kinds.includes(k)), donuts = Object.keys(c.donuts || {}).filter(k => !Station.donuts.includes(k));
+  return [n(c.colors) && "colors", c.symbols && "symbols", c.ship && "ship", n(c.rooms) && "halls", some(n(c.station), "Station number", "Station numbers"), some(n(c.classic), "Classic number", "Classic numbers"),
+    (n(c.boss) || n(c.tough)) && "boss", fresh.length && "new bugs: " + fresh.join(", "), n(c.bugs) > fresh.length && "bugs", donuts.length && "new donuts: " + donuts.join(", "), n(c.donuts) > donuts.length && "donuts",
+    c.add && c.add.length && "more to find in the station"].filter(Boolean).join(", ");
+}
+function draw() {
+  drawStars(); cam.x = 0; cam.y = 0;
+  const W = Math.min(cols - 4, 126), x = Math.floor((cols - W) / 2), L = touching ? 38 : 42, right = x + L + 3, R = W - L - 3;
+  const top = touching ? 3 : 12, tall = touching ? 5 : 3, bottom = rows - tall - (touching ? 2 : 5);
+  if (touching) centered(1, "MODS  -  small files that change the game", PINK);
+  else { bigText(3, "MODS", PINK, "@"); centered(10, "Small files that change the game. Switch on as many as you like.", GREY, 4); }
+  clearBox(x - 1, top - 1, W + 2, bottom - top + 1);
+
+  // Left: all mods
+  const h = touching ? 3 : 1, fit = Math.floor((bottom - top - 2) / h);
+  pick = clamp(pick, 0, list.length - 1);
+  scroll = clamp(scroll, pick - fit + 1, pick);
+  list.slice(scroll, scroll + fit).forEach((m, n) => {
+    const y = top + n * h, mine = scroll + n === pick, color = m.error || m.trouble ? RED : m.on ? GREEN : WHITE, label = `[${m.on ? "ON" : "  "}] ${m.name}`;
+    const go = () => { if (mine) toggle(m); else { pick = scroll + n; sure = null; } };
+    if (touching) { button(x, y, L, h, label.padEnd(L - 8), go, { color }); if (mine) text(x + 1, y + 1, ">>", YELLOW); return; }
+    text(x, y, (mine ? "> " : "  ") + label, color, mine ? 5 : 3);
+    spots.push({ x, y, w: 7, h: 1, go: () => { pick = scroll + n; toggle(m); } }, { x: x + 7, y, w: L - 7, h: 1, go });
+  });
+  if (list.length > fit) {
+    const last = scroll + fit >= list.length;
+    text(x + 2, bottom - 1, last ? "^ back to the first" : `v ${list.length - scroll - fit} more`, YELLOW);
+    spots.push({ x, y: bottom - 2, w: L, h: 2, go: () => { pick = last ? 0 : Math.min(list.length - 1, scroll + fit + fit - 1); } });
+  }
+
+  // Right: the chosen one
+  const m = list[pick];
+  if (m) {
+    const by = bottom - tall, w = Math.floor((R - 2) / 3);
+    let y = top;
+    const write = (str, color, shade) => { for (const line of wrap(str, R)) if (y < by - 1) text(right, y++, line, color, shade); };
+    write(m.name, m.on ? GREEN : WHITE); write(m.example ? "an example that comes with the game" : "by " + m.author + ", installed by you", GREY, 4); y++;
+    if (!m.known) write("...", GREY);
+    if (m.about) { write(m.about, WHITE, 4); y++; }
+    if (m.change && summary(m)) write("CHANGES: " + summary(m), CYAN, 4);
+    if (m.hooks && m.hooks.length) write("RUNS A SCRIPT while you fly in Station", CYAN, 4);
+    for (const k of m.keys || []) write(`KEY: ${k.key} = ${k.label}`, PINK, 4);
+    if (m.change && !m.fair) write("It changes the rules, so records are not saved while it is on.", GREY, 3);
+    if (m.error) { y++; write("MISTAKE: " + m.error, RED); }
+    if (m.trouble) { y++; write("STOPPED WHILE YOU WERE FLYING: " + m.trouble, RED); }
+    if (m.problems && m.problems.length) { y++; for (const p of m.problems) write("! " + p, ORANGE, 4); }
+    button(right, by, w, tall, m.on ? "SWITCH OFF" : "SWITCH ON", () => toggle(m), { color: m.on ? WHITE : GREEN });
+    button(right + w + 1, by, w, tall, touching ? "SAVE AS FILE" : "F  SAVE AS FILE", () => saveFile(m));
+    if (!m.example) button(right + 2 * w + 2, by, w, tall, sure === m ? "REALLY REMOVE?" : "REMOVE", () => remove(m), { color: sure === m ? RED : WHITE });
+  }
+
+  // Bottom: a message, and what else you can do
+  if (message) { const str = safeText(message[0], cols - 4); clearBox((cols - str.length) / 2 - 1, rows - tall - (touching ? 1 : 3), str.length + 2, 1); centered(rows - tall - (touching ? 1 : 3), str, message[1]); }
+  const w3 = Math.floor((W - 2) / 3), fy = rows - tall - (touching ? 0 : 1);
+  button(x, fy, w3, tall, touching ? "INSTALL A MOD FILE" : "I  INSTALL A MOD FILE", () => chooser.click(), { color: YELLOW });
+  button(x + w3 + 1, fy, w3, tall, touching ? "HOW TO MAKE A MOD" : "H  HOW TO MAKE A MOD", guide);
+  button(x + 2 * w3 + 2, fy, W - 2 * w3 - 2, tall, touching ? "BACK" : "Q  BACK TO THE MENU", goToMenu);
+}
+function drawDrop() {
+  if (performance.now() - dropping > 250) return;
+  const y = Math.floor(rows / 2);
+  panel(y - 2, [["", WHITE], ["DROP THE FILE TO INSTALL THE MOD", YELLOW], ["", WHITE]]);
+}
+function keyDown(e) {
+  const c = e.code, m = list[pick];
+  if (c === "ArrowUp" || c === "KeyW") { pick = (pick + list.length - 1) % list.length; sure = null; }
+  else if (c === "ArrowDown" || c === "KeyS") { pick = (pick + 1) % list.length; sure = null; }
+  else if (e.repeat) return true;
+  else if (c === "Enter" || c === "NumpadEnter" || c === "Space") toggle(m);
+  else if (c === "KeyF") saveFile(m);
+  else if (c === "Delete" || c === "Backspace") remove(m);
+  else if (c === "KeyI") chooser.click();
+  else if (c === "KeyH") guide();
+  else if (c === "KeyQ" || c === "Escape") goToMenu();
+  else return false;                                                 // M and C work everywhere
+  e.preventDefault();
+  return true;
+}
+addEventListener("wheel", e => { if (mode === "mods" && !inStation) { pick = clamp(pick + Math.sign(e.deltaY), 0, list.length - 1); sure = null; } });
+addEventListener("dragover", e => { e.preventDefault(); dropping = performance.now(); });
+addEventListener("drop", e => { e.preventDefault(); dropping = -1e9; if (e.dataTransfer && e.dataTransfer.files.length) install([...e.dataTransfer.files]); });
+
+/* ---------- 5. Mods that run a script while you fly ---------- */
+let flights = [];                // one for every mod with a script that is on
+function begin() {
+  end();
+  for (const m of list) if (m.on && m.change && m.hooks.length) {
+    const f = { mod: m, box: null, events: [], wishes: [], waiting: true, waited: 0, asked: performance.now(), next: 0, messages: 0, since: 0, over: false };
+    m.trouble = "";
+    flights.push(f);
+    launch(m.text, message => hear(f, message)).then(box => { f.box = box; if (f.over) box.stop(); });
+  }
+}
+function stop(f) { f.over = true; if (f.box) f.box.stop(); flights = flights.filter(o => o !== f); }
+function end() { for (const f of flights) stop(f); }
+function crash(f, why) {
+  stop(f); f.mod.trouble = why;
+  Station.obey(["say", f.mod.name + " STOPPED", "red", why]);
+}
+function hear(f, m) {
+  if (f.over) return;
+  if (!(f.waiting && (m.ready || m.done))) {                             // not an answer: a mod may do this, but not without end
+    const now = performance.now();
+    if (now - f.since > 1000) { f.since = now; f.messages = 0; }
+    if (++f.messages > 200) return crash(f, "it sends too many messages");
+  }
+  if (m.error) return crash(f, complaint(m));
+  if (Array.isArray(m.wishes)) {
+    if (m.wishes.length > 200) return crash(f, "it asks for too many things at once");
+    if (f.wishes.length < 400) f.wishes.push(...m.wishes);
+  }
+  if (m.ready || m.done) { f.waiting = false; f.waited = 0; }
+}
+/* The game reports that something happened. */
+function tell(name, what) {
+  for (const f of flights) if ((name === "onStart" || f.mod.hooks.includes(name)) && (name !== "onKey" || f.mod.keys.some(k => k.key === what)) && f.events.length < 100) f.events.push([name, what]);
+}
+/* Every step: do what mods asked for, then send each one the news, ten times
+   a second or when something happened, but never before it answered the last. */
+function tick(dt) {
+  let fresh = null;
+  for (const f of flights) {
+    for (const wish of f.wishes.splice(0)) Station.obey(wish);
+    f.next -= dt;
+    if (f.waiting) { if ((f.waited += dt) > 4 && performance.now() - f.asked > 4000) crash(f, "it got stuck"); continue; }     // 4 seconds of flying, not of a sleeping tab
+    if (f.next <= 0) { f.next = 0.1; f.events.push(["onTick"]); } else if (!f.events.length) continue;
+    fresh = fresh || Station.news();
+    f.box.send({ state: fresh, events: f.events.splice(0) });
+    f.waiting = true; f.asked = performance.now();
+  }
+}
+
+return { boot, busy: () => loading, count: () => list.filter(m => m.on).length, fair, keys: () => flights.flatMap(f => f.mod.keys), open, draw, drawDrop, keyDown, begin, end, tell, tick,
+  /* used only for testing from the browser console */
+  test: { get list() { return list; }, get flights() { return flights; }, get message() { return message; }, set pick(v) { pick = v; }, get pick() { return pick; }, install, toggle, remove, saveFile, examine, check, read, apply, closest, HOOKS, FREE_KEYS } };
+})();
+</script>
+
+<!-- ===================================================================
+     EXAMPLE MODS. They appear in the MODS screen, where they can also be
+     saved as files. Browsers ignore script blocks with an unknown type.
+     =================================================================== -->
+<script type="text/x-donut-mod" data-name="GOLDEN SHIP">
+// GOLDEN SHIP - only changes how your ship looks.
+
+mod({
+  name: "GOLDEN SHIP",
+  author: "DONUT RUN",
+  about: "A golden ship with four wings. It flies exactly like the normal one, so your records still count.",
+
+  ship: {
+    // A ship is a list of parts. Every part has a size, a place and a color.
+    //   sizes are   [width, height, length]
+    //   places are  [right, up, forward], seen from the pilot's seat
+    parts: [
+      { ball: [0.8, 0.6, 3], color: "yellow", stripes: "orange" },                                // body
+      { ball: [0.5, 0.5, 1.1], at: [0, 0.25, 0.3], color: "cyan" },                               // window
+      { sheet: [[0.2, 0.1, 0.6], [1.6, 0.8, -1.1], [0.2, 0.1, -0.9]], color: "yellow" },          // upper wings
+      { sheet: [[-0.2, 0.1, 0.6], [-1.6, 0.8, -1.1], [-0.2, 0.1, -0.9]], color: "yellow" },
+      { sheet: [[0.2, -0.1, 0.6], [1.6, -0.7, -1.1], [0.2, -0.1, -0.9]], color: "orange" },       // lower wings
+      { sheet: [[-0.2, -0.1, 0.6], [-1.6, -0.7, -1.1], [-0.2, -0.1, -0.9]], color: "orange" },
+    ],
+  },
+});
+</script>
+
+<script type="text/x-donut-mod" data-name="OLD COMPUTER">
+// OLD COMPUTER - changes the colors and the symbols of the whole game.
+
+mod({
+  name: "OLD COMPUTER",
+  author: "DONUT RUN",
+  about: "Turns the game into the green screen of a very old computer.",
+
+  // Everything is drawn with these symbols, from dark to bright.
+  symbols: " .':-=+*x%#@",
+
+  // The game has 15 colors. Here each of them becomes a kind of green.
+  // The codes are #RRGGBB: red, green and blue, from 00 to ff.
+  colors: {
+    white: "#d8ffd8", grey: "#5f9f6f", steel: "#4f8f5f", green: "#4dff88", lime: "#a0ff70",
+    teal: "#3fbf7f", cyan: "#8fffcf", blue: "#3faf6f", purple: "#7fdf7f", pink: "#b8ffb0",
+    red: "#c8ff50", orange: "#9fdf40", yellow: "#e0ff90", dough: "#8fcf6f", brown: "#4f7f3f",
+  },
+});
+</script>
+
+<script type="text/x-donut-mod" data-name="MEGA LASER">
+// MEGA LASER - changes a few numbers and adds a new special donut.
+
+mod({
+  name: "MEGA LASER",
+  author: "DONUT RUN",
+  about: "A longer and stronger laser that is ready again after 5 seconds. Fly through the new L donuts to recharge it at once.",
+
+  station: {
+    laserTime: 2.5,       // seconds that the beam lasts      (normal: 1.2)
+    laserWait: 5,         // seconds to recharge              (normal: 12)
+    laserHit: 8,          // damage, ten times a second       (normal: 5)
+  },
+
+  donuts: {
+    laser: { mark: "L", color: "pink", text: "LASER RECHARGED", gives: { laser: true } },
+  },
+
+  // Put one in every hall. Without a place, the game picks a free spot.
+  add: [
+    { donut: "laser", room: "hub" },
+    { donut: "laser", room: "cargo" },
+    { donut: "laser", room: "greenhouse" },
+    { donut: "laser", room: "reactor" },
+    { donut: "laser", room: "command" },
+  ],
+});
+</script>
+
+<script type="text/x-donut-mod" data-name="SPIDERS">
+// SPIDERS - adds a new bug with its own body, and a small script.
+
+// A mod is a program, so it can build things. This makes eight legs.
+const legs = [];
+for (const side of [-1, 1]) {
+  for (const z of [1.3, 0.5, -0.4, -1.3]) {
+    const knee = [side * 2.7, 2, z * 1.9], foot = [side * 3.9, -1.5, z * 2.8];
+    legs.push({ line: [[side * 0.7, 0, z], knee], thick: 0.55, color: "purple" });
+    legs.push({ line: [knee, foot], thick: 0.4, color: "purple", wiggle: 0.6 });
+  }
+}
+
+mod({
+  name: "SPIDERS",
+  author: "DONUT RUN",
+  about: "Big spiders have moved into four halls. When you shoot one, its babies come for you.",
+
+  bugs: {
+    spider: {
+      like: "beetle",       // it behaves like a beetle, except for this:
+      health: 14,
+      speed: 13,
+      ram: 14,              // damage when it bumps into you
+      shot: { every: 3, count: 3, damage: 6, spread: 0.12, color: "white" },
+      parts: [
+        { ball: [3.4, 3, 4.4], at: [0, 0.5, -2.1], color: "purple", stripes: "pink" },        // body
+        { ball: [2, 1.8, 2], at: [0, 0.1, 0.9], color: "purple" },                            // head
+        { ball: 0.7, at: [0.45, 0.6, 1.6], color: "red" },                                    // eyes
+        { ball: 0.7, at: [-0.45, 0.6, 1.6], color: "red" },
+        ...legs,
+      ],
+    },
+    babyspider: { like: "baby", color: "purple", size: 1 },
+  },
+
+  add: [
+    { bug: "spider", room: "hub", count: 2 },
+    { bug: "spider", room: "cargo", count: 2 },
+    { bug: "spider", room: "greenhouse", count: 2 },
+    { bug: "spider", room: "reactor", count: 2 },
+  ],
+
+  // The game calls this whenever a bug is destroyed.
+  onKill(game, bug) {
+    if (bug.kind !== "spider") return;
+    game.say("ITS BABIES ARE COMING!", "purple");
+    game.spawn("babyspider", { at: bug.at, count: 3 });
+  },
+});
+</script>
+
+<script type="text/x-donut-mod" data-name="BOMBS">
+// BOMBS - a new weapon with its own key and its own recharge bar.
+
+const WAIT = 8;             // seconds between two bombs
+let ready = 0;              // the moment when the next bomb is ready
+
+mod({
+  name: "BOMBS",
+  author: "DONUT RUN",
+  about: "Press B to throw a bomb. After one second it explodes and hurts every bug around it.",
+
+  keys: { B: "BOMB" },      // on a phone this becomes a button
+
+  // Called when your ship appears.
+  onStart(game) {
+    ready = 0;
+  },
+
+  // Called ten times a second. Shows the bar under SPEED.
+  onTick(game) {
+    const left = Math.max(0, ready - game.time);
+    if (left > 0) game.bar("BOMB", WAIT - left, WAIT, "orange", Math.ceil(left) + "s");
+    else game.bar("BOMB", 1, 1, "pink", "READY");
+  },
+
+  // Called when one of the keys above is pressed.
+  onKey(game, key) {
+    if (game.time < ready) { game.sound(130, 90, 0.1); return; }      // not ready yet
+    ready = game.time + WAIT;
+    const place = game.ahead(30);                                     // 30 steps in front of you, or at the wall
+    game.shoot({ speed: 30, seconds: 1, damage: 0, color: "orange" });
+    game.sound(300, 120, 0.5, "triangle");
+    game.after(1, () => game.blast(place, 14, 30, "orange"));         // size 14, damage 30
+  },
+});
 </script>
 
 <script>
 resize();
 newGame();
+Mods.boot();
 requestAnimationFrame(frame);
 </script>
 </body>

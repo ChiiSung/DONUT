@@ -4437,7 +4437,7 @@ ZONES.push(
 ["city", "desert", "ice", "lava", "boss", "candy", "space", "sea", "forest"].forEach((song, i) => { ZONES[i].song = song; });
 ZONES[6].fly = "hover"; ZONES[7].fly = "dive";         // here the car changes its shape and can go up and down
 /* What is special about driving there. `grip` below 1 = slippery. */
-Object.assign(ZONES[1], { tip: "WATCH OUT FOR TORNADOES" }); Object.assign(ZONES[2], { grip: 0.36, tip: "WATCH OUT: THE ICE IS SLIPPERY" }); Object.assign(ZONES[3], { fire: true, tip: "WATCH OUT: FIRE FALLS FROM THE SKY" }); Object.assign(ZONES[5], { tip: "DRIVE OVER THE GUMDROPS TO JUMP" });
+Object.assign(ZONES[1], { tip: "WATCH OUT FOR TORNADOES" }); Object.assign(ZONES[2], { grip: 0.75, tip: "WATCH OUT: THE ICE IS SLIPPERY" }); Object.assign(ZONES[3], { fire: true, tip: "WATCH OUT: FIRE FALLS FROM THE SKY" }); Object.assign(ZONES[5], { tip: "DRIVE OVER THE GUMDROPS TO JUMP" });
 const ROUTE = [0, 1, 6, 2, 4, 3, 5, 7, 8, 4];          // the order of the worlds
 /* Halfway between two worlds. */
 function mixPlace(a, b, k) {
@@ -4776,7 +4776,7 @@ const TRUCK = { build() {
 } };
 const PAD = { v: [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], n: null, f: [[0, 1, 2, WHITE], [0, 2, 3, WHITE]], finish: "shadow" }, SPLAT = { ...PAD, finish: "splat" }, UNDER = { ...PAD, finish: "pad" };
 const ARROW = { v: [-1, 0, -0.6, 0, 0, 0.4, 0, 0, 1, -1, 0, 0, 1, 0, -0.6, 1, 0, 0], n: null, f: [[0, 1, 2, INK.ELECTRIC], [0, 2, 3, INK.ELECTRIC], [4, 1, 2, INK.ELECTRIC], [4, 2, 5, INK.ELECTRIC]], finish: "light" };
-const RAMP3D = { build() { const w = Real.workshop(), a = [-2.6, 0.02, -9], b = [2.6, 0.02, -9], c = [2.6, 3.2, 9], d = [-2.6, 3.2, 9]; w.quad(a, b, c, d, INK.COAL, F.metal); for (let i = 0; i < 5; i++) { const z = -7 + i * 3.4, y = z => (z + 9) / 18 * 3.18 + 0.07; for (const s of [-1, 1]) w.quad([0, y(z + 1.3), z + 1.3], [s * 2.2, y(z), z], [s * 2.2, y(z + 0.7), z + 0.7], [0, y(z + 2), z + 2], INK.HONEY, F.light); } w.both((s, q) => w.quad(q(b), q(c), [s * 2.6, 0, 9], [s * 2.6, 0, -9], INK.COAL, F.metal)); w.quad(c, d, [-2.6, 0, 9], [2.6, 0, 9], INK.COAL, F.metal); return w.out; } };
+const RAMP3D = { build() { const w = Real.workshop(), a = [-2.6, 0.02, -9], b = [2.6, 0.02, -9], c = [2.6, 2.4, 9], d = [-2.6, 2.4, 9]; w.quad(a, b, c, d, INK.COAL, F.metal); for (let i = 0; i < 5; i++) { const z = -7 + i * 3.4, y = z => (z + 9) / 18 * 2.38 + 0.07; for (const s of [-1, 1]) w.quad([0, y(z + 1.3), z + 1.3], [s * 2.2, y(z), z], [s * 2.2, y(z + 0.7), z + 0.7], [0, y(z + 2), z + 2], INK.HONEY, F.light); } w.both((s, q) => w.quad(q(b), q(c), [s * 2.6, 0, 9], [s * 2.6, 0, -9], INK.COAL, F.metal)); w.quad(c, d, [-2.6, 0, 9], [2.6, 0, 9], INK.COAL, F.metal); return w.out; } };
 
 /* =====================================================================
    THE GAME
@@ -4796,7 +4796,7 @@ function begin(byItself = false, day = 0, firstWorld = 0) {      // firstWorld c
   demo = 0; daily = day; visited = 0; lotRoad = daily ? lottery(daily, 0) : Math.random;
   if (parts) for (const p of parts) Real.drop(p.g); if (shops) for (const p of shops) if (p.g) Real.drop(p.g);
   points = []; firstPoint = 0; bendNow = slopeNow = heading = 0; piece = null; stage = firstWorld; zoneNow = zoneBefore = ROUTE[stage]; zoneFrom = 0; shops = []; parts = []; tour = 0; hiveOpen = false; bossDue = loopDue = afterLoop = longer = 0;
-  car = { s: 40, x: 2.25, h: 0, v: 20, vx: 0, vh: 0, yaw: 0, shield: C.shield, boost: C.boostTime, boosting: false, fire: 0, gun: 1, laser: 0, beam: 0, pulse: 0, spin: 0, safe: 0, skid: 0, air: 0 };
+  car = { s: 40, x: 2.25, h: 0, v: 20, vx: 0, vh: 0, yaw: 0, shield: C.shield, boost: C.boostTime, boosting: false, fire: 0, gun: 1, laser: 0, beam: 0, pulse: 0, spin: 0, safe: 0, skid: 0, air: 0, turn: 0, pitch: 0, roll: 0, sink: 0, sinkV: 0 };
   meteors = []; meteorWait = 3; things = []; bugs = []; shots = []; bolts = []; bits = []; splats = []; popups3 = []; boss = { on: false, dead: false }; power = { force: 0, boost: 0, triple: 0, slow: 0 };
   note = nextNote = null; target = null; time = C.firstTime; score = 0; stats = { shops: 0, bugs: 0, splats: 0, top: 0, far: 0, best: 1 }; combo = { n: 0, left: 0 }; waspWait = 14; clockR = 0; overFor = 0; shake = 0; flashHit = 0; doneTo = 420; newBest = false;
   see3.x = 2; aimX = car.x; letGo(); photo = null; hideText = false; state = "play"; inRoad = true; mode = "road"; spots = []; setLook(look);
@@ -4824,21 +4824,32 @@ function fill(from, to) {
   if (ZONES[zone].fly) { fillSky(from, ZONES[zone].fly, hard, put, bug); return; }
   if (ZONES[zone].boss && from - zoneFrom > 500) { if (lotThings() < 0.6) put("special", from + 60, drawOne(LANES), { type: drawOne(["heal", "triple", "force", "boost"]) }); return; }       // the cockroach's own ground
   if (zone === 1 && lotThings() < 0.34) put("storm", from + span(lotThings, 30, 130), 0, { phase: span(lotThings, 0, 6) });
-  if (zone === 5 && lotThings() < 0.6) { const x = drawOne([-5, 0, 5]); put("gum", from + 34, x); for (let i = 0; i < 7; i++) { const t = (i + 1) / 8; put("donut", from + 36 + i * 9, x, { h: 4.3 * 4 * t * (1 - t) }); } }
+  if (zone === 5 && lotThings() < 0.6) { const x = drawOne([-5, 0, 5]); put("gum", from + 34, x); for (const p of flight(from + 34, 0.7, BOING, 7)) put("donut", p.s, x, { h: p.h }); }
   const half = (from + to) / 2, dice = lotThings();
   for (let k = 1; k < C.donuts; k++) if (lotThings() < C.donuts - k) for (let i = 0, x = drawOne(LANES); i < 9; i++) put("donut", from + 6 + k * 5 + i * 9, x);
   if (dice < 0.27) { const x = drawOne(LANES), sway = span(lotThings, 0, 5), k = span(lotThings, 0.02, 0.05); for (let i = 0; i < 9; i++) put("donut", from + 10 + i * 9, clamp(x + Math.sin(i * 9 * k) * sway, -7.5, 7.5)); }
-  else if (dice < 0.42) { const x = drawOne([-4.5, 0, 4.5]); put("ramp", from + 40, x); for (let i = 0; i < 8; i++) { const t = i / 7; put("donut", from + 56 + i * 9.5, x, { h: 3.2 + 5.6 * 4 * t * (1 - t) * 0.8 }); } }
+  else if (dice < 0.42) {                                // a ramp needs a straight road behind it, for the landing
+    const x = drawOne([-4.5, 0, 4.5]);
+    if (straight(from + 30, from + 180)) { put("ramp", from + 40, x); for (const p of flight(from + 49, 2.4, C.cruise * RAMP)) put("donut", p.s, x, { h: p.h }); }
+    else for (let i = 0; i < 8; i++) put("donut", from + 20 + i * 14, x);
+  }
   else if (dice < 0.7) for (let i = 0, n = Math.round((4 + Math.floor(span(lotThings, 0, 4 + hard * 4))) * C.bugs); i < n; i++) bug("baby", from + span(lotThings, 0, 60), span(lotThings, -7.5, 7.5));
   else for (let i = 0, n = Math.round((1 + Math.floor(span(lotThings, 0, 1.6 + hard))) * C.bugs); i < n; i++) bug("beetle", from + 20 + i * 34, drawOne(LANES));
   // other cars: more and more of them, but always one lane free
-  const lanes = LANES.map(x => [lotThings(), x]).sort((a, b) => a[0] - b[0]).map(q => q[1]).slice(0, Math.min(3, Math.floor(span(lotThings, 0.4, 1.9 + hard * 1.3) * C.traffic)));
+  const lanes = LANES.map(x => [lotThings(), x]).sort((a, b) => a[0] - b[0]).map(q => q[1]).slice(0, Math.min(3, Math.floor(span(lotThings, 0.4, 1.9 + hard * 1.3) * C.traffic * (ZONES[zone].grip ? 0.75 : 1))));      // fewer cars on the ice
   lanes.forEach((x, i) => { const big = lotThings() < 0.28; put(big ? "truck" : "car", half + 20 + i * span(lotThings, 18, 34), x, { v: 0, speed: span(lotThings, 27, 40), color: Math.floor(span(lotThings, 0, OTHERS.length)), wide: big ? 1.4 : 1, long: big ? 5.4 : 2.3, high: big ? 3.9 : 1.3, yaw: 0, spin: 0 }); });
   if (lotThings() < 0.16) put("push", from + 12, drawOne(LANES));
   if (lotThings() < (0.22 + hard * 0.3) * C.bugs) for (let i = 0; i < 3; i++) bug("pod", half - 30 + i * 9, clamp(drawOne(LANES) + span(lotThings, -1, 1), -7, 7));
   // help for a weak shield: this comes last, so that everything else stays the same for everybody on TODAY'S ROAD
   if (lotThings() < 0.3 + (car.shield < 50 ? 0.25 : 0)) put("special", to - 20, drawOne(LANES), { type: car.shield < 55 && lotThings() < 0.7 ? "heal" : drawOne(["force", "boost", "triple", "slow", "heal"]) });
 }
+/* The curve that a car with normal speed flies when it leaves the ground at `s`: places for donuts. */
+const BOING = 11.2;                                    // metres a second upwards, from the jelly in CANDY HILLS
+function flight(s, h, up, n = 8) {
+  const g = GRAVITY + WINGS * C.cruise ** 2, time = (up + Math.sqrt(up * up + 2 * g * h)) / g;
+  return Array.from({ length: n }, (_, i) => { const t = time * (0.1 + 0.8 * i / (n - 1)); return { s: s + C.cruise * t, h: Math.max(0, h + up * t - g * t * t / 2) }; });
+}
+const straight = (a, b) => { for (let s = a; s < b; s += 15) { const p = pointAt(s); if (p.loop || Math.abs(p.bend) > 0.003) return false; } return true; };
 /* Worlds where you fly: things hang in the air. Giant donuts are for flying through, as in CLASSIC. */
 function fillSky(from, how, hard, put, bug) {
   const x = span(lotThings, -4.5, 4.5), h = span(lotThings, 2, 5.5), twist = span(lotThings, 0, 6), kind = how === "dive" ? "jelly" : "rock";
@@ -4924,8 +4935,19 @@ function keepTaste() { try { localStorage.setItem("donut-run-highway-options", J
 function changeFeel(by) { feel = clamp(Math.round((feel + by) * 10) / 10, 0.4, 2.5); toast("STEERING " + Math.round(feel * 100) + "%"); keepTaste(); }
 function nextSong() { const all = Object.keys(RADIO); radio = all[(all.indexOf(radio) + 1) % all.length]; toast("RADIO:  " + RADIO[radio], 2500); keepTaste(); }
 function letGo() { keys.clear(); firing = false; attack = owedShots = 0; dropFingers(); }
-/* The road's height at a place on it: only ramps are higher than the rest. */
-function floorAt(s, x) { for (const t of things) if (t.kind === "ramp" && Math.abs(x - t.x) < 2.9 && s > t.s - 9 && s < t.s + 9) return (s - t.s + 9) / 18 * 3.2; return 0; }
+/* ---------- The forces on the car ----------
+   Everything is measured in metres and seconds, and for one kilogram of the car. So a force is simply an acceleration.
+   The car's place is measured along the road. That is why a bend, a hill or a loop shows up as a force too. */
+const GRAVITY = 9.81;
+const AIR = 0.00116;                                   // the air holds the car back: this, times speed x speed
+const WINGS = 0.002;                                   // and it presses the wings down: this, times speed x speed
+const TYRES = 1.6;                                     // how well tyres hold sideways, compared with what presses on them
+const RAMP = 2.4 / 18;                                 // how steep a ramp is: 2.4 metres up on 18 metres
+/* The height of the road at a place on it: only ramps are higher than the rest. */
+const rampAt = (s, x) => things.find(t => t.kind === "ramp" && Math.abs(x - t.x) < 2.9 && s > t.s - 9 && s < t.s + 9);
+function floorAt(s, x) { const t = rampAt(s, x); return t ? (s - t.s + 9) * RAMP : 0; }
+/* How the road is bent upwards (1 / radius): more than 0 in a valley or a loop, less than 0 on a hilltop. */
+const hollow = s => dot(sub(way(s + 4).f, way(s - 4).f), way(s).u) / 8;
 
 function drive(dt) {
   const w = way(car.s), lean = Math.sign(tilt.lean) * clamp((Math.abs(tilt.lean) - 2) / 20 * feel, 0, 1);
@@ -4935,39 +4957,76 @@ function drive(dt) {
   car.boosting = wants;
   if (car.boosting) { if (power.boost <= 0) car.boost = Math.max(0, car.boost - dt); } else car.boost = Math.min(C.boostTime, car.boost + dt * 0.22);
   const goal = car.boosting ? C.boost : gas > 0 ? C.cruise + (C.fast - C.cruise) * gas : C.cruise + (C.cruise - C.slow) * gas;
-  car.v += clamp(goal - car.v, -(gas < 0 ? 55 : 24) * dt, (car.boosting ? 70 : car.v < 45 ? 34 : 20) * dt);
-  // sideways: the mouse shows the car a place on the road, keys and thumbs turn the wheel
-  if (wheel) { mouseDrives = false; }
-  const agile = C.steer * (0.75 + 0.25 * Math.min(1, car.v / C.cruise));
-  const want = mouseDrives ? clamp((aimX - car.x) * 7, -agile, agile) : wheel * agile, onRoad = car.h <= floorAt(car.s, car.x) + 0.05 || car.flying;
-  car.vx += (want - car.vx) * Math.min(1, (onRoad ? 8.5 * (ZONES[w.zone].grip || 1) : 1.5) * dt);
-  const push = onRoad ? -w.bend * car.v * car.v * (car.flying ? 0.12 : 0.27) : 0;                     // bends push you outwards
-  car.x += (car.vx + push) * dt; car.skid = Math.max(0, car.skid - dt * 3);
-  if (Math.abs(want - car.vx) > 13 && onRoad) car.skid = 1;
+  const v = car.v, vv = v * v, onRoad = car.flying || car.h <= floorAt(car.s, car.x) + 0.05;
+
+  // 1. What presses the car onto the road: its weight, the shape of the road, and the air on its wings. The more it is, the better the tyres hold.
+  const press = GRAVITY * w.u[1] + (car.flying ? 0 : hollow(car.s) * vv) + WINGS * vv;
+  const dry = TYRES * Math.max(2, press) * C.steer / NORMAL.steer;
+  const grip = !onRoad ? 4 : car.flying ? dry * (ZONES[w.zone].fly === "dive" ? 0.8 : 1) : dry * (ZONES[w.zone].grip || 1);
+
+  // 2. Along the road: the engine or the rocket pushes. The brakes, the air and a hill hold back, and downhill gravity helps.
+  const engine = onRoad ? Math.min(15, AIR * Math.max(C.fast, 82) ** 3 / Math.max(10, v)) : 0, rocket = car.boosting ? 32 : 0;
+  const pedal = rocket ? (goal - v) * 1.5 : v > goal ? (goal - v) * 0.1 : Math.max(0, goal - 4 - v) * 4;      // near its speed the foot stays still, so a hill can slow you down
+  const thrust = clamp(AIR * goal * goal + pedal, 0, engine + rocket);
+  const brake = gas < 0 && v > goal && onRoad ? Math.min(grip * 0.75, (v - goal) * 8) : 0;
+  const along = thrust - brake - AIR * vv - 0.2 - (car.flying ? 0 : GRAVITY * w.f[1]);
+  car.v = Math.max(w.loop ? 24 : 6, v + along * dt);
+
+  // 3. Sideways: the mouse shows the car a place on the road, keys and thumbs turn the wheel. The tyres do what they can.
+  if (wheel) mouseDrives = false;
+  const left = Math.sqrt(Math.max(0, grip * grip - brake * brake)), bend = w.bend * vv, most = Math.min(C.steer, v * 0.45), off = aimX - car.x;      // braking uses up a part of the grip
+  const want = mouseDrives ? Math.sign(off) * Math.min(Math.abs(off) * 4, Math.sqrt(1.2 * dry * Math.abs(off)), most) : wheel * most * 0.7;
+  const ask = (want - car.vx) * 9 + bend * (mouseDrives || car.flying ? 1 : 0.85), tyres = clamp(ask, -left, left);
+  const sideways = tyres - bend * (onRoad ? 1 : 0.35) - (car.flying ? 0 : GRAVITY * w.r[1]);      // a bend pushes you outwards, a road that leans helps
+  car.vx += sideways * dt; car.x += car.vx * dt;
+  car.skid = Math.max(0, car.skid - dt * 3);
+  if (onRoad && !car.flying && Math.abs(ask) > left * 1.3) car.skid = Math.min(ZONES[w.zone].grip ? 0.15 : 1, car.skid + dt * 9);
   if (!mouseDrives) aimX = clamp(car.x, -C.half + 1.3, C.half - 1.3);
   const edge = C.half - 1.15;
-  if (Math.abs(car.x) > edge) {
-    const side = Math.sign(car.x); car.x = side * edge;
-    if (Math.abs(car.vx + push) > 3 && car.h < 1.2) { spark(car.s, side * (C.half - 0.1), 0.6, [YELLOW, WHITE, ORANGE], 5, 12); car.v *= 1 - 0.55 * dt; shake = Math.max(shake, 0.08); if (car.scrape === undefined || clockR - car.scrape > 0.3) { car.scrape = clockR; noise(0.18, 0.3); hurt(2); } }
-    car.vx *= 0.2;
+  if (Math.abs(car.x) > edge) {                          // the rail: it throws the car back a little, and rubbing along it costs speed
+    const side = Math.sign(car.x), into = car.vx * side; car.x = side * edge;
+    if (into > 0) {
+      car.vx = -side * into * 0.3; const rub = into * 0.45 + Math.max(0, sideways * side) * 0.4 * dt; if (car.h < 1.2) car.v = Math.max(6, car.v - rub);
+      if (car.h < 1.2 && (into > 1.5 || sideways * side > 4)) {
+        spark(car.s, side * (C.half - 0.1), 0.6, [YELLOW, WHITE, ORANGE], Math.min(16, 3 + Math.round(into * 1.5)), 12); shake = Math.max(shake, Math.min(0.4, 0.05 + into * 0.03));
+        if (car.scrape === undefined || clockR - car.scrape > 0.3) { car.scrape = clockR; noise(0.18, Math.min(0.9, 0.25 + into * 0.06)); hurt(Math.max(2, Math.round((into - 4) * 1.2))); }
+      }
+    }
   }
-  car.s += car.v * dt;
-  // up and down: ramps throw the car into the air
-  const floor = floorAt(car.s, car.x); car.floor = floor;
+  car.s += Math.sqrt(Math.max(vv * 0.25, car.v * car.v - car.vx * car.vx)) / (1 - car.x * w.bend) * dt;      // the inside of a bend is the shorter way
+
+  // 4. Up and down: nothing pushes in the air, so the car flies the curve that every thrown stone flies.
+  const ramp = rampAt(car.s, car.x), floor = ramp ? (car.s - ramp.s + 9) * RAMP : 0;
+  if (floor > car.h + 0.6 && !fly) {                      // the side of a ramp is a wall
+    const side = Math.sign(car.x - ramp.x) || 1; car.x = ramp.x + side * 2.95; if (car.vx * side < 0) { spark(car.s, ramp.x + side * 2.6, 0.5, [YELLOW, WHITE], 10, 10); noise(0.18, 0.6); hurt(Math.round(Math.abs(car.vx) * 0.6)); car.vx *= -0.3; }
+  }
+  const under = floor > car.h + 0.6 ? 0 : floor; car.floor = under;
   if (!!fly !== !!car.flying) {
     car.flying = !!fly; car.air = 0; aimH = fly ? 2.5 : 0; tone(fly ? 160 : 700, fly ? 900 : 160, 0.7, "triangle", 0.4); noise(0.3, 0.2);
     if (fly) say(ZONES[w.zone].fly === "dive" ? "DIVE MODE!" : "HOVER MODE!", CYAN, touching ? "NOW YOUR LEFT THUMB ALSO GOES UP AND DOWN" : "NOW YOU CAN FLY: MOUSE OR ARROWS UP AND DOWN");
   }
   if (fly) {
     aimH = clamp(aimH + (key("ArrowUp") - key("ArrowDown") - clamp(thumb.y * feel, -1, 1)) * 10 * dt, 0, 8);
-    car.vh += ((aimH - car.h) * 6 - car.vh) * Math.min(1, 7 * dt); car.h = Math.max(0, car.h + car.vh * dt);
-  } else if (floor > 0 && car.h <= floor + 0.1) { car.h = floor; car.vh = car.v * 3.2 / 18 * 0.86; car.air = 0; }
-  else if (car.h > floor || car.vh > 0) {
-    car.vh -= 27 * dt; car.h += car.vh * dt; car.air += dt;
-    if (car.h <= floor) { car.h = floor; if (car.air > 0.55) { gain(Math.round(car.air * 10) * 20, car.s + 8, car.x, 2, CYAN); if (!note) say("AIR TIME " + car.air.toFixed(1) + " s", CYAN); spark(car.s, car.x, 0.2, [YELLOW, WHITE], 14, 9); noise(0.25, 0.5); shake = 0.25; } car.vh = 0; car.air = 0; }
+    car.vh += clamp(((aimH - car.h) * 5 - car.vh) * 8, -30, 30) * dt; car.h += car.vh * dt; if (car.h < 0) { car.h = 0; car.vh = Math.max(0, car.vh); }
+  } else if (under > 0 && car.h <= under + 0.1) { car.h = under; car.vh = car.v * RAMP; car.air = 0; }
+  else if (car.h > under || car.vh > 0 || press < 0) {
+    car.vh -= press * dt; car.h += car.vh * dt; car.air += dt;
+    if (car.h <= under) land(under);
   }
-  car.yaw += (clamp(Math.atan2(car.vx * 1.15, car.v) + w.bend * 7 + (mouseDrives ? 0 : wheel * 0.05), -0.4, 0.4) - car.yaw) * Math.min(1, 9 * dt);
+
+  // 5. The body on its springs: it dives when you brake, leans out of a bend, and sinks when it lands.
+  car.turn += (clamp(onRoad ? tyres / dry : 0, -1, 1) - car.turn) * Math.min(1, 12 * dt);
+  car.yaw += (clamp(Math.atan2(car.vx, Math.max(12, car.v)) + car.turn * (ZONES[w.zone].grip ? 0.24 : 0.07), -0.5, 0.5) - car.yaw) * Math.min(1, (onRoad ? 10 : 1.5) * dt);
+  car.pitch += (clamp(-along * 0.0032, -0.06, 0.09) - car.pitch) * Math.min(1, 7 * dt);
+  car.roll += (clamp(tyres * 0.0032, -0.1, 0.1) - car.roll) * Math.min(1, 7 * dt);
+  car.sinkV -= ((car.sink + (onRoad ? clamp(press, 0, 150) * 0.0007 : -0.04)) * 260 + car.sinkV * 20) * dt; car.sink = clamp(car.sink + car.sinkV * dt, -0.2, 0.08);
   car.spin += car.v * dt / 0.36; car.safe = Math.max(0, car.safe - dt); stats.top = Math.max(stats.top, car.v); if (car.v * 3.6 >= 420) earn("speed");
+}
+function land(floor) {
+  const hard = -car.vh; car.h = floor; car.vh = hard > 5 ? hard * 0.14 : 0; car.sinkV -= Math.min(hard, 14) * 0.16;
+  if (hard > 5) { spark(car.s, car.x, 0.2, [YELLOW, WHITE], Math.round(hard * 1.4), 9); noise(0.25, Math.min(0.9, hard * 0.06)); shake = Math.max(shake, Math.min(0.35, hard * 0.025)); car.v *= 1 - Math.min(0.05, hard * 0.003); }
+  if (car.air > 0.55) { gain(Math.round(car.air * 10) * 20, car.s + 8, car.x, 2, CYAN); if (!note) say("AIR TIME " + car.air.toFixed(1) + " s", CYAN); }
+  car.air = 0;
 }
 
 /* ---------- Shooting ---------- */
@@ -5059,20 +5118,56 @@ function moveBugs(dt) {
     if (bugs.filter(e => e.kind === "wasp").length < 5) for (let i = 0; i < n; i++) bugs.push(newBug("wasp", car.s - 17 - i * 2, rand(-6, 6), { h: 6, home: 38 + i * 11, life: rand(11, 17), awake: true }));
   }
 }
+/* ---------- Other cars: they keep their distance, and what happens in a crash depends on weight and speed ---------- */
+const TONS = { me: 1.5, car: 1.4, truck: 12 };
+function moveCar(t, d, dt, slow) {
+  if (d > 520) return;
+  if (!t.going) { t.going = true; t.v = t.speed; t.vx = 0; t.vh = 0; t.lane = t.x; }
+  if (t.crashed) {                                       // out of control: it slides, spins and slows down, until it stands
+    const go = Math.hypot(t.v, t.vx);
+    if (t.h <= 0.02) { if (go > 0) { const k = Math.max(0, go - 8.5 * dt) / go; t.v *= k; t.vx *= k; } t.spin *= 1 - Math.min(1, (go < 2 ? 8 : 1.4) * dt); }
+    t.vh -= GRAVITY * dt; t.h += t.vh * dt; if (t.h <= 0) { t.h = 0; t.vh = t.vh < -1.5 ? t.vh * -0.3 : 0; }
+    t.yaw += t.spin * dt * slow; t.x += t.vx * dt * slow;
+    const edge = C.half - 1; if (Math.abs(t.x) > edge) { t.x = Math.sign(t.x) * edge; if (t.vx * t.x > 0) { if (Math.abs(t.vx) > 2) spark(t.s, t.x, 0.6, [YELLOW, WHITE], 8, 10); t.v *= 0.92; t.vx *= -0.35; t.spin *= -0.6; } }
+  } else {                                               // drivers brake for somebody slower, also for you
+    let goal = t.speed; const near = things.find(o => o !== t && o.speed && o.going && Math.abs(o.x - t.x) < 2 && o.s > t.s && o.s - t.s < t.long + o.long + 6 + Math.max(0, t.v - o.v) * 1.6);
+    if (near) goal = Math.min(goal, near.v); if (d < 0 && d > -45 && Math.abs(t.x - car.x) < 2.2) goal = Math.min(goal, car.v);
+    t.v += clamp(goal - t.v, -11 * dt, 4 * dt); t.vx += ((t.lane - t.x) * 3 - t.vx) * Math.min(1, 3 * dt); t.x += t.vx * dt * slow; t.yaw = Math.atan2(t.vx, Math.max(8, t.v));
+    if (near && near.s - t.s < t.long + near.long && t.v > near.v + 2) { const m = (t.v + near.v) / 2; t.v = m * 0.92; near.v = m * 1.08; near.vh = 0.8; t.crashed = near.crashed = true; t.spin = rand(-1.5, 1.5); near.spin = rand(-1.5, 1.5); if (d < 200) { spark((t.s + near.s) / 2, t.x, 0.8, [YELLOW, ORANGE, WHITE], 14, 11); noise(0.25, 0.35); } }      // a pile-up
+  }
+  t.s += t.v * dt * slow;
+}
+/* Two cars touch. Both get the same push, so the heavy one changes less. */
+function crash(t, d, side) {
+  const away = Math.sign(t.x - car.x) || 1, ahead = Math.sign(d) || 1, mine = TONS.me, its = TONS[t.kind], both = mine * its / (mine + its), shield = power.force > 0;
+  const deep = t.long + 2.2 - Math.abs(d), wide = t.wide + 0.95 - side, dv = car.v - t.v, dx = car.vx - t.vx, off = clamp((t.x - car.x) / (t.wide + 0.95), -1, 1);
+  const frontal = deep / Math.max(0.1, Math.abs(dv)) <= wide / Math.max(0.1, Math.abs(dx)); let push = 0;
+  if (frontal) {
+    if (dv * ahead > 0) {
+      push = 1.25 * Math.abs(dv) * both * Math.min(1, 0.4 + wide / 1.6);                    // hitting only a corner is a weaker hit
+      if (!shield) { car.v = Math.max(6, car.v - ahead * push / mine); car.vx -= off * push / mine * 0.22 + away * 1.5; car.yaw = clamp(car.yaw - off * push / mine * 0.018, -0.5, 0.5); }
+      t.v += ahead * push / its * (shield ? 1.6 : 1); t.vx += (off * 0.35 + (shield ? away * 0.4 : 0)) * push / its; t.spin += off * push / its * 0.24; t.vh = Math.max(t.vh, Math.min(3.5, push / its * 0.14));
+    }
+    t.s += ahead * (deep + 0.02);
+  } else {
+    if (dx * away > 0) { push = 1.3 * Math.abs(dx) * both; if (!shield) car.vx -= away * push / mine; t.vx += away * push / its * (shield ? 3 : 1); t.spin += away * clamp(d / 4, -1, 1) * push / its * 0.3; }
+    t.x += away * wide * mine / (mine + its); if (!shield) car.x -= away * wide * its / (mine + its);
+  }
+  const change = push / mine; if (t.kind === "car" && push / its > 2.5) t.crashed = true;
+  if (change < 1.5) return;
+  if (shield) { if (change > 4) gain(200, t.s, t.x, 2); } else if (change > 3) hurt(Math.round(Math.min(40, change * (t.kind === "truck" ? 0.45 : 0.6))));
+  spark(t.s - ahead * t.long, (t.x + car.x) / 2, 0.8, [YELLOW, ORANGE, WHITE], Math.min(30, 4 + Math.round(change * 1.2)), 14); noise(0.35, Math.min(0.9, 0.2 + change * 0.035)); shake = Math.max(shake, Math.min(0.55, change * 0.028));
+}
 function moveThings(dt) {
   const slow = power.slow > 0 ? 0.5 : 1;
   for (const t of things) {
     const d = t.s - car.s;
     if (t.speed && t.kind !== "gone") {
-      if (d < 520) { t.v += ((t.crashed ? 0 : t.speed) - t.v) * Math.min(1, 2 * dt); t.s += t.v * dt * slow; }
-      if (t.crashed) { t.yaw += t.spin * dt; t.x += t.vx * dt; t.h = Math.max(0, t.h + t.vh * dt); t.vh -= 25 * dt; continue; }
-      const near = things.find(o => o !== t && o.speed && !o.crashed && Math.abs(o.x - t.x) < 2 && o.s > t.s && o.s - t.s < t.long + o.long + 8); if (near) t.v = Math.min(t.v, near.v);
-      const side = Math.abs(t.x - car.x), touch = side < t.wide + 0.95 && Math.abs(d) < t.long + 2.2 && car.h < t.high;
-      if (touch) {
-        const away = Math.sign(t.x - car.x) || 1; t.crashed = true; t.v = car.v * 0.9; t.spin = away * rand(3, 7); t.vx = away * rand(6, 12); t.vh = 5; t.speed = 1; hurt(t.kind === "truck" ? 22 : 15);
-        if (power.force > 0) gain(200, t.s, t.x, 2); else car.v = Math.max(18, Math.min(car.v, t.kind === "truck" ? 20 : 30)); spark(t.s - t.long, (t.x + car.x) / 2, 0.8, [YELLOW, ORANGE, WHITE], 26, 14); noise(0.35, 0.8); shake = 0.5; car.vx = -away * 9;
-      } else if (!t.passed && d < 0) { t.passed = true; if (side < t.wide + 2.3 && car.v - t.v > 15) { gain(100, car.s + 9, car.x, 2.2, CYAN); car.boost = Math.min(C.boostTime, car.boost + 0.35); show(car.s + 9, car.x, 3, "CLOSE!", CYAN); tone(500, 900, 0.12, "triangle", 0.3); const low = t.kind === "truck" ? 0.55 : 1; tone(430 * low, 320 * low, 0.42, "sawtooth", 0.13, 0.05); tone(540 * low, 402 * low, 0.42, "sawtooth", 0.11, 0.05); } }
-    } else if (t.kind === "gum") { if (Math.abs(d) < 2.4 && Math.abs(t.x - car.x) < 2.2 && car.h < 0.6 && !t.used) { t.used = true; t.squash = 1; car.h = 0.7; car.vh = 15; car.air = 0; gain(50, t.s + 7, t.x, 2, LIME); show(car.s + 9, car.x, 3.2, "BOING!", LIME); tone(180, 760, 0.28, "sine", 0.7); buzz(20); } if (t.squash) t.squash = Math.max(0, t.squash - dt * 2.5); }
+      moveCar(t, d, dt, slow);
+      const side = Math.abs(t.x - car.x), touch = side < t.wide + 0.95 && Math.abs(d) < t.long + 2.2 && car.h < t.h + t.high && car.h > t.h - 1.2;
+      if (touch) crash(t, d, side);
+      else if (!t.passed && d < 0) { t.passed = true; if (side < t.wide + 2.3 && car.v - t.v > 15 && !t.crashed) { gain(100, car.s + 9, car.x, 2.2, CYAN); car.boost = Math.min(C.boostTime, car.boost + 0.35); show(car.s + 9, car.x, 3, "CLOSE!", CYAN); tone(500, 900, 0.12, "triangle", 0.3); const low = t.kind === "truck" ? 0.55 : 1; tone(430 * low, 320 * low, 0.42, "sawtooth", 0.13, 0.05); tone(540 * low, 402 * low, 0.42, "sawtooth", 0.11, 0.05); } }
+    } else if (t.kind === "gum") { if (Math.abs(d) < 2.4 && Math.abs(t.x - car.x) < 2.2 && car.h < 0.6 && !t.used) { t.used = true; t.squash = 1; car.h = 0.7; car.vh = BOING; car.air = 0; gain(50, t.s + 7, t.x, 2, LIME); show(car.s + 9, car.x, 3.2, "BOING!", LIME); tone(180, 760, 0.28, "sine", 0.7); buzz(20); } if (t.squash) t.squash = Math.max(0, t.squash - dt * 2.5); }
     else if (t.kind === "storm") {
       t.phase += dt * 0.9 * slow; t.x = Math.sin(t.phase) * 6.5;
       if (Math.abs(d) < 8 && Math.abs(t.x - car.x) < 4.2 && car.h < 9 && power.force <= 0) { car.x = clamp(car.x + Math.sin(clockR * 11) * 11 * dt, -C.half + 1.2, C.half - 1.2); car.yaw += Math.sin(clockR * 17) * 5 * dt; car.v = Math.max(24, car.v - 45 * dt); shake = Math.max(shake, 0.25); if (!t.used) { t.used = true; noise(0.9, 0.6); show(car.s + 9, car.x, 3.2, "TORNADO!", ORANGE); buzz(120); } }
@@ -5160,9 +5255,9 @@ function moveBoss(dt) {
 function tick(dt) {
   if (note && (note.life -= dt) <= 0) { note = nextNote; nextNote = null; }
   flashHit = Math.max(0, flashHit - dt); shake = Math.max(0, shake - dt);
-  for (const b of bits) { b.p = add(b.p, b.v, dt); b.v = times(b.v, 1 - 1.6 * dt); b.v[1] -= 14 * dt; b.life -= dt; } bits = bits.filter(b => b.life > 0);
+  for (const b of bits) { b.p = add(b.p, b.v, dt); b.v = times(b.v, 1 - 1.6 * dt); b.v[1] -= GRAVITY * dt; b.life -= dt; } bits = bits.filter(b => b.life > 0);
   for (const p of popups3) { p.life -= dt; p.h += dt * 2.2; } popups3 = popups3.filter(p => p.life > 0);
-  if (state === "over") { overFor += dt; car.v *= 1 - 1.2 * dt; car.s += car.v * dt; if (car.h > 0) { car.vh -= 27 * dt; car.h = Math.max(0, car.h + car.vh * dt); } extend(1); return; }
+  if (state === "over") { overFor += dt; car.v *= 1 - 1.2 * dt; car.s += car.v * dt; if (car.h > 0) { car.vh -= GRAVITY * dt; car.h = Math.max(0, car.h + car.vh * dt); } extend(1); return; }
   if (state !== "play") return;
   if (demo && (demo -= dt) <= 0) { endDemo(); return; }
   if (demo) robot();
@@ -5179,7 +5274,7 @@ function tick(dt) {
   for (const p of shops) if (!p.done && car.s > p.s) {
     p.done = true; stats.shops++; earn("delivery"); if (stats.shops >= 8) earn("worlds"); if (ZONES[p.zone].boss) bossDue = p.s + 320; const left = Math.floor(time), old2 = time; time = Math.min(C.mostTime, time + Math.max(Math.min(26, C.moreTime), C.moreTime - tour * 2)); const more = Math.round(time - old2); score += 1000 + left * 50;
     say("DELIVERED!  +" + more + " SECONDS", PINK, ZONES[p.zone].tip || "TIME BONUS " + left * 50); show(car.s + 12, car.x, 4, "+" + (1000 + left * 50), YELLOW); SFX.thread(); tone(1047, 1047, 0.4, "triangle", 0.5, 0.25); for (const [ahead, side, high, c, k] of [[60, -17, 13, PINK, 1.6], [75, 18, 16, CYAN, 1.8], [100, -21, 20, YELLOW, 2.2], [115, 16, 11, PINK, 1.5]]) Real.boom(at(p.s + ahead, side, high), c, k);      // fireworks
-    if (!demo) { garage.total++; keepGarage(); const c = CARS.find(c => c.need === garage.total); if (c) toast("NEW CAR:  " + c.name + "  -  CHOOSE IT IN THE MENU", 5000); } if (car.shield < C.shield) car.shield = Math.min(C.shield, car.shield + 25);
+    if (!demo) { garage.total++; keepGarage(); const c = CARS.find(c => c.need === garage.total); if (c) toast("NEW CAR:  " + c.name + "  -  CHOOSE IT IN THE MENU", 5000); } if (car.shield < C.shield) car.shield = Math.min(C.shield, car.shield + 30);
   }
   const old = time; time -= dt; if (time < 10 && Math.floor(old) !== Math.floor(time)) tone(880, 880, 0.07, "square", 0.35);
   if (time <= 0) { time = 0; finish3("THE DONUTS WENT COLD"); return; }
@@ -5255,14 +5350,16 @@ const lay = (shape, s, x, wide, long, color, alpha = 1, turned = 0, h = 0.03) =>
 
 function drawCar() {
   if (state === "over" && car.shield <= 0) return;
-  const w = way(car.s), slope = car.h > 0.05 ? clamp(-car.vh * 0.012, -0.25, 0.2) : car.floor > 0 ? -0.17 : 0, m = mul(mul(facing(w.f, w.u), rotY(car.yaw)), mul(rotX(slope), rotZ(car.vx * 0.006))), p = at(car.s, car.x, car.h), put = v => toWorld(p, m, v);
+  // the wheels follow the road or the flight, the body moves on its springs
+  const w = way(car.s), slope = car.floor > 0 && car.h <= car.floor + 0.05 ? -Math.atan(RAMP) : car.h > 0.05 ? clamp(-Math.atan2(car.vh, car.v), -0.3, 0.25) : 0;
+  const m = mul(mul(facing(w.f, w.u), rotY(car.yaw)), rotX(slope)), body = mul(m, mul(rotX(car.pitch), rotZ(car.roll))), p = at(car.s, car.x, car.h), put = v => toWorld(p, m, v);
   if (!photo && car.safe > 0 && Math.floor(clock * 16) % 2 && power.force <= 0) return;
   if (see3.inside && !photo) {
-    const c = [see3.at[0], see3.at[1], see3.at[2]], q = mul(see3.m, rotZ(car.vx * 0.003)), turn4 = clamp(mouseDrives ? (aimX - car.x) * 0.35 : car.vx * 0.07, -1.4, 1.4);
+    const c = [see3.at[0], see3.at[1], see3.at[2]], q = mul(see3.m, mul(rotX(car.pitch * 0.4), rotZ(car.roll * 0.4))), turn4 = clamp(mouseDrives ? (aimX - car.x) * 0.35 : car.vx * 0.07, -1.4, 1.4);
     if (!cabin || cabin.of !== ride()) cabin = { of: ride(), build: () => Real.cabinShape(ride().main, ride().trim) };
     Real.mesh(cabin, c, q, 0.8); Real.mesh(WHEEL2, toWorld(c, q, [-0.3, -0.36, 0.5]), mul(q, mul(rotX(0.35), rotZ(-turn4))), 0.8); Real.light(toWorld(c, q, [0, 0.1, 0.2]), glowOf(), 2.2, 0.7);
   } else {
-    drawRide(p, m, 1, car.spin, clamp(car.vx * 0.025, -0.4, 0.4));
+    drawRide(p, m, 1, car.spin, car.turn * 0.4, body, car.sink);
   }
   lay(PAD, car.s, car.x, 1.35 + car.h * 0.1, 2.7 + car.h * 0.1, WHITE, clamp(0.9 - car.h * 0.12, 0.15, 0.9), 0, car.floor > 0 ? car.floor + 0.05 : 0.03); if (car.h < 1.5) lay(UNDER, car.s, car.x, 2, 3.4, glowOf(), 0.6);
   const back = times(column(m, 2), -1), heat = car.boosting ? INK.ELECTRIC : INK.EMBER;
@@ -5319,7 +5416,7 @@ function draw(dt) {
 let cabin = null; const WHEEL2 = { build: () => Real.wheelShape(INK.HOTPINK) };
 const morph = { hover: 0, dive: 0 };                     // 0 = a car, 1 = something that flies or dives
 /* Your car: from the garage, or from a mod. */
-function drawRide(p, m, size, spin, steer3) {
+function drawRide(p, m, size, spin, steer3, body = m, sink = 0) {
   const own = modCar && modCar.model, k = size * (modCar && modCar.size || 1), van = !modCar && ride().van, put = v => toWorld(p, m, times(v, k));
   for (const how of ["hover", "dive"]) { const want = inRoad && car && car.flying && ZONES[way(car.s).zone].fly === how ? 1 : 0; morph[how] += clamp(want - morph[how], -0.03, 0.03); }
   const fold = Math.max(morph.hover, morph.dive), soft3 = fold * fold * (3 - 2 * fold);
@@ -5334,10 +5431,11 @@ function drawRide(p, m, size, spin, steer3) {
     const up3 = v => put([v[0] * 1.15, 0.95 + v[1] * 1.15 + Math.sin(clock * 3) * 0.04, v[2] * 1.15]); for (const mesh of SHIP.meshes) Real.mesh(mesh, up3([0, 0, 0]), mul(m, rotZ(-steer3 * 0.5)), 1.15 * k);
     for (const s of [-0.51, 0.51]) Real.flame(up3([s, 0.02, -1.2]), times(column(m, 2), -1), 0.8 * k, 0.13 * k, INK.ELECTRIC); return;
   }
-  if (own) { for (const mesh of own.meshes) Real.mesh(mesh, p, m, k); own.lines.forEach((l, i) => { const sway = l.wiggle ? Math.sin(clock * 9 + i * 2.1) * l.wiggle : 0; Real.rod(put(l.a), put([l.b[0], l.b[1], l.b[2] + sway]), l.thick * k / 2, l.color, 0.8); }); }
-  else Real.mesh(modCar ? modCar.shape : ride().shape, p, m, k);
+  const seat = toWorld(p, m, [0, sink, 0]);
+  if (own) { for (const mesh of own.meshes) Real.mesh(mesh, seat, body, k); own.lines.forEach((l, i) => { const sway = l.wiggle ? Math.sin(clock * 9 + i * 2.1) * l.wiggle : 0; Real.rod(put(l.a), put([l.b[0], l.b[1], l.b[2] + sway]), l.thick * k / 2, l.color, 0.8); }); }
+  else Real.mesh(modCar ? modCar.shape : ride().shape, seat, body, k);
   if (!own || modCar.wheels !== false) for (const x of [-0.87, 0.87]) for (const z of [-1.36, 1.3]) Real.mesh(WHEEL, put([x * (1 + 0.28 * soft3), 0.36, z]), mul(m, mul(rotZ(Math.sign(x) * soft3 * Math.PI / 2), mul(rotY(z > 0 ? steer3 * (1 - soft3) : 0), rotX(spin * (1 - soft3))))), k);      // folded flat when it flies
-  if (!own) Real.mesh(DONUT, put([0, van ? 2.5 : 1.55, -0.55]), mul(m, rotY(Math.PI)), (van ? 0.16 : 0.125) * k);      // the sign of a delivery car
+  if (!own) Real.mesh(DONUT, toWorld(seat, body, times([0, van ? 2.5 : 1.55, -0.55], k)), mul(body, rotY(Math.PI)), (van ? 0.16 : 0.125) * k);      // the sign of a delivery car
 }
 const glowOf = () => modCar && modCar.trim !== undefined ? modCar.trim : ride().trim;
 /* The car on the stage of the title screen. */
@@ -5369,7 +5467,7 @@ function hud(quietly) {
   const kmh = Math.round(car.v * 3.6), sx = touching ? 3 : Math.round(cols / 2 - 13), sy = rows - 7; number(sx + (3 - String(kmh).length) * 8, sy, kmh, car.boosting ? CYAN : WHITE); text(sx + 24, sy + 4, "KM/H", GREY, 4);
   for (const p of popups3) { const q = seen(at(p.s, p.x, p.h)); if (q[2] > 1) { const [x, y2] = cell(q); if (x > 2 && x < cols - 2 && y2 > 9 && y2 < rows - 8) text(x - p.str.length / 2, y2, p.str, p.color, clamp(Math.floor(p.life * 7), 1, 5)); } }
   if (target && state === "play") { const q = seen(target.p); if (q[2] > 1) { const [x, y2] = cell(q), r = clamp(target.size * see3.lens / q[2] * 0.6 + 1, 1.5, 12), wd = r / CELL_SHAPE; if (y2 > 9) for (const [s, a, z] of [[-1, "/", "\\"], [1, "\\", "/"]]) { text(x + s * wd, y2 - r, a, RED); text(x + s * wd, y2 + r, z, RED); } } }
-  if (state === "play" && !quietly && !best && clockR > 4 && clockR < 24) centered(touching ? rows - 3 : rows - 9, (touching ? TOUCH_HINTS : HINTS)[Math.floor((clockR - 4) / 5)], WHITE);       // your first drive
+  if (state === "play" && !quietly && !best && clockR > 4 && clockR < 29) centered(touching ? rows - 3 : rows - 9, (touching ? TOUCH_HINTS : HINTS)[Math.floor((clockR - 4) / 5)], WHITE);       // your first drive
   if (note && state !== "pause") { const row = touching ? rows - 13 : Math.floor(rows * 0.18), s = clamp(Math.floor(note.life * 6), 1, 5); centered(row, note.str, note.color, s); if (note.small) centered(row + 2, note.small, WHITE, Math.min(4, s)); }
   const line = Math.floor(rows / 2);
   if (touching && state === "play" && !quietly) touchButtons();
@@ -5383,8 +5481,8 @@ function hud(quietly) {
 /* One small picture for every world you reached. */
 const PICTURES = ["\u{1F303}", "\u{1F335}", "\u{1F384}", "\u{1F30B}", "\u{1F41D}", "\u{1F36D}", "\u{1F680}", "\u{1F419}", "\u{1F344}"];
 function shareDrive() { share([daily ? "DONUT RUN \u{1F369} TODAY'S ROAD, " + dateName(daily) : "DONUT RUN \u{1F369} HIGHWAY", `${(stats.far / 1000).toFixed(1)} km, ${stats.shops} deliveries, ${score} points`, ...(daily && inRow() ? ["\u{1F525} " + row.n + " days in a row"] : []), Array.from({ length: Math.min(40, stats.shops + 1) }, (_, i) => PICTURES[ROUTE[i % ROUTE.length]]).join("")]); }
-const HINTS = ["MOVE THE MOUSE OR PRESS A / D TO STEER", "CLICK OR SPACE SHOOTS - RIGHT CLICK FIRES THE LASER", "W IS FASTER, S BRAKES, SHIFT IS BOOST", "COLLECT DONUTS, RUN OVER SMALL ROACHES, DODGE THE CARS"];
-const TOUCH_HINTS = ["TILT THE PHONE OR DRAG YOUR LEFT THUMB TO STEER", "RIGHT SIDE: TAP TO SHOOT, HOLD FOR THE LASER", "HOLD [BOOST] TO GO REALLY FAST", "COLLECT DONUTS, RUN OVER SMALL ROACHES, DODGE THE CARS"];
+const HINTS = ["MOVE THE MOUSE OR PRESS A / D TO STEER", "THE CAR IS HEAVY: STEER EARLY, AND BRAKE FOR SHARP BENDS", "CLICK OR SPACE SHOOTS - RIGHT CLICK FIRES THE LASER", "W IS FASTER, S BRAKES, SHIFT IS BOOST", "COLLECT DONUTS, RUN OVER SMALL ROACHES, DODGE THE CARS"];
+const TOUCH_HINTS = ["TILT THE PHONE OR DRAG YOUR LEFT THUMB TO STEER", "THE CAR IS HEAVY: STEER EARLY, AND BRAKE FOR SHARP BENDS", "RIGHT SIDE: TAP TO SHOOT, HOLD FOR THE LASER", "HOLD [BOOST] TO GO REALLY FAST", "COLLECT DONUTS, RUN OVER SMALL ROACHES, DODGE THE CARS"];
 const HELP = [["MOUSE or A / D  steer       W / S  faster, slower       SHIFT  boost", WHITE], ["LEFT CLICK  shoot           RIGHT CLICK or E  laser", WHITE], ["V  view    C  look    M  sound    N  radio    [ ]  softer, harder steering    H  photos", GREY, 4], ["", WHITE], ["Run over small roaches. Shoot or dodge the big bugs. Other cars: only dodge!", GREY, 4]];
 function touchButtons() {
   const w = 12, h = 5, small = Math.min(12, Math.floor((cols - 84) / 2)), middle = Math.floor((cols - 8) / 2), lit = code => ({ hold: code, color: keys.has(code) ? YELLOW : CYAN });

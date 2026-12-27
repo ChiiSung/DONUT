@@ -8,7 +8,7 @@ A 3D game in one web page, for computers and phones. There is nothing to install
 
 ## Three ways to play
 
-- **HIGHWAY**: deliver donuts by car before they get cold. Nine worlds, loops, traffic, giant bugs and two bosses. Every world drives differently: tornadoes, slippery ice, fire from the sky. In space the car can fly, and under the sea it dives. **TODAY'S ROAD** is the same for everybody and changes every day, so you can race against the ghost of your own best drive and compare results with friends.
+- **HIGHWAY**: deliver donuts by car before they get cold. Nine worlds, loops, traffic, giant bugs and two bosses. Every world drives differently: tornadoes, slippery ice, fire from the sky. The car has real weight: it slides if you are too fast in a sharp bend, gravity slows it down in a loop, and nobody can steer in the air. In space the car can fly, and under the sea it dives. **TODAY'S ROAD** is the same for everybody and changes every day, so you can race against the ghost of your own best drive and compare results with friends.
 - **STATION**: fly freely through a space station full of bugs, find three keys, fight the cockroach and get out before the fire catches you.
 - **CLASSIC**: a quick run for a high score. Shoot the donuts or fly through the hole, while your ship jumps from one region of space to the next.
 

@@ -52,7 +52,7 @@
 <p class="lead">A mod is a small text file that changes DONUT RUN: how it looks, how it plays, or both. You need no special tools. Notepad is enough.</p>
 <p><a href="donut-run.html">Back to the game</a></p>
 <nav aria-label="On this page">
-  <a href="#install">INSTALL ONE</a> <a href="#first">YOUR FIRST MOD</a> <a href="#rules">HOW TO WRITE IT</a> <a href="#looks">LOOKS</a> <a href="#parts">BUILD A BODY</a> <a href="#numbers">NUMBERS</a> <a href="#bugs">BUGS</a> <a href="#donuts">DONUTS</a> <a href="#add">PUT THINGS IN HALLS</a> <a href="#boss">BOSS</a> <a href="#scripts">SCRIPTS</a> <a href="#wrong">MISTAKES</a> <a href="#safe">IS IT SAFE?</a>
+  <a href="#install">INSTALL ONE</a> <a href="#first">YOUR FIRST MOD</a> <a href="#rules">HOW TO WRITE IT</a> <a href="#looks">LOOKS</a> <a href="#car">CAR</a> <a href="#parts">BUILD A BODY</a> <a href="#numbers">NUMBERS</a> <a href="#highway">HIGHWAY</a> <a href="#bugs">BUGS</a> <a href="#donuts">DONUTS</a> <a href="#add">PUT THINGS IN HALLS</a> <a href="#boss">BOSS</a> <a href="#scripts">SCRIPTS</a> <a href="#wrong">MISTAKES</a> <a href="#safe">IS IT SAFE?</a>
 </nav>
 
 <h2 id="install">Install a mod</h2>
@@ -84,7 +84,7 @@
   <li>Now make it yours. Double-click the file to open it in Notepad, change a number or a color, and save it.</li>
   <li>Install the same file again. The game sees the same name and replaces the old version.</li>
 </ol>
-<p>The MODS screen comes with five examples. Each one has a <b>SAVE AS FILE</b> button too. Changing a mod that already works is the easiest way to learn.</p>
+<p>The MODS screen comes with six examples. Each one has a <b>SAVE AS FILE</b> button too. Changing a mod that already works is the easiest way to learn.</p>
 
 <h2 id="rules">How to write it</h2>
 <ul>
@@ -97,7 +97,7 @@
 <p>Did something go wrong? The game tells you the line, or the name it did not understand.</p>
 
 <h2 id="looks">Change the looks</h2>
-<p>These parts only change how the game looks, so your records still count.</p>
+<p>These parts only change how the game looks, so your records still count. They work in every look of the game, in REAL 3D and in symbols. (<code>symbols</code> only shows in the symbol looks.)</p>
 
 <h3>colors</h3>
 <p>The game draws everything with 15 colors. Give a color a new code, and everything in that color changes. The codes mean red, green and blue, from <code>00</code> to <code>ff</code>.</p>
@@ -124,6 +124,10 @@
   greenhouse: { color: "orange", lines: "red" },
 },</pre></div>
 <p>The halls are called <code>hangar</code>, <code>hub</code>, <code>cargo</code>, <code>greenhouse</code>, <code>reactor</code> and <code>command</code>.</p>
+<h3 id="car">car</h3>
+<p>Your car in HIGHWAY. Change its colors and size, or build a new one from <a href="#parts">parts</a>. <code>trim</code> is also the color of the light under it.</p>
+<div class="code"><pre data-part>car: { color: "cyan", trim: "yellow", size: 1.2 },</pre></div>
+<p>With <code>parts</code>, the height 0 is the road. The normal car is 2 wide, 4.5 long and 1.2 high. Your car keeps its four wheels, unless you add <code>wheels: false</code>. The example <b>HOVER TANK</b> shows how.</p>
 
 <h2 id="parts">Build a body from parts</h2>
 <p>Ships and bugs can have a body that you make yourself. It is a list of parts, and every part is one of these:</p>
@@ -209,7 +213,30 @@
   <tr><td><code>threadPoints</code></td><td>500</td><td>0 - 100000</td><td>Points for flying through a donut</td></tr>
   <tr><td><code>crystalPoints</code></td><td>50</td><td>0 - 100000</td><td>Points for a crystal when your shields are full</td></tr>
 </table></div>
-<p>With a mod that changes the rules, your Classic best score is kept separately and Station does not save a best time. That keeps your real records honest.</p>
+<h3>highway</h3>
+<div class="code"><pre data-part>highway: { speed: 260, laserWait: 6, traffic: 0.5 },</pre></div>
+<div class="scroll"><table id="highway">
+  <tr><th>name</th><th>normal</th><th>from - to</th><th>what it does</th></tr>
+  <tr><td><code>speed</code></td><td>223</td><td>80 - 450</td><td>The normal speed of the car, in km/h</td></tr>
+  <tr><td><code>topSpeed</code></td><td>295</td><td>80 - 500</td><td>The speed while you press W, in km/h</td></tr>
+  <tr><td><code>boostSpeed</code></td><td>425</td><td>100 - 600</td><td>The speed with boost, in km/h</td></tr>
+  <tr><td><code>steer</code></td><td>17</td><td>5 - 40</td><td>How fast the car moves left and right</td></tr>
+  <tr><td><code>shield</code></td><td>100</td><td>1 - 1000</td><td>Your shield when it is full</td></tr>
+  <tr><td><code>boostTime</code></td><td>4.5</td><td>0.5 - 60</td><td>Seconds of boost in a full tank</td></tr>
+  <tr><td><code>fireGap</code></td><td>0.125</td><td>0.04 - 2</td><td>Seconds between two shots, so less is faster</td></tr>
+  <tr><td><code>bullets</code></td><td>1</td><td>1 - 9</td><td>Bullets per shot</td></tr>
+  <tr><td><code>bulletHit</code></td><td>1</td><td>0 - 100</td><td>Damage of one bullet</td></tr>
+  <tr><td><code>laserTime</code></td><td>1.2</td><td>0.1 - 10</td><td>Seconds that the laser beam lasts</td></tr>
+  <tr><td><code>laserWait</code></td><td>12</td><td>0 - 60</td><td>Seconds that the laser needs to recharge</td></tr>
+  <tr><td><code>laserHit</code></td><td>4</td><td>0 - 100</td><td>Damage of the laser, ten times a second</td></tr>
+  <tr><td><code>time</code></td><td>55</td><td>10 - 600</td><td>Seconds on the clock at the start</td></tr>
+  <tr><td><code>moreTime</code></td><td>33</td><td>0 - 200</td><td>Seconds you get for a delivery. It gets a little less every time you beat the cockroach</td></tr>
+  <tr><td><code>distance</code></td><td>2500</td><td>800 - 10000</td><td>Meters between two shops</td></tr>
+  <tr><td><code>traffic</code></td><td>1</td><td>0 - 3</td><td>How many other cars there are: 0 for none, 2 for twice as many</td></tr>
+  <tr><td><code>bugs</code></td><td>1</td><td>0 - 3</td><td>How many bugs there are. The cockroach always comes</td></tr>
+  <tr><td><code>donuts</code></td><td>1</td><td>0 - 3</td><td>How many donuts lie on the road</td></tr>
+</table></div>
+<p>With a mod that changes the rules, your best scores in Classic and Highway are kept separately and Station does not save a best time. That keeps your real records honest.</p>
 
 <h2 id="bugs">Change bugs or make new ones</h2>
 <p>Use the name of a bug from the game to change it. Use a new name to make a new bug.</p>
@@ -305,7 +332,7 @@
   <tr><td><code>onMission(game, room)</code></td><td>The mission of a hall is finished</td></tr>
   <tr><td><code>onBoss(game, part)</code></td><td>Part 1, 2 or 3 of the boss fight begins</td></tr>
   <tr><td><code>onDead(game)</code></td><td>Your ship is destroyed</td></tr>
-  <tr><td><code>onWin(game)</code></td><td>The boss is dead</td></tr>
+  <tr><td><code>onWin(game)</code></td><td>The boss is dead and you got out in time</td></tr>
 </table></div>
 
 <h3>What you can ask the game to do</h3>

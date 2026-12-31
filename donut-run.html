@@ -1636,6 +1636,14 @@ void main() {
   } else if (kind == 1) {                          // warning stripes
     float s = fract((at.x + at.y) / 6.), w = fwidth((at.x + at.y) / 6.); float on = smoothstep(.5 - w, .5 + w, abs(s - .5) * 2.);
     base = mix(c1, c2 * .5, on) * (.6 + .5 * grain); rough = .4; metal = .2; shine = c1 * (1. - on) * K.y;
+    if (J.y > .5) {                                // a locked door: two heavy halves of painted steel. K.zw = half its size
+      vec2 in2 = K.zw - abs(at); float soft = max(fwidth(at.x), fwidth(at.y)), rim = min(in2.x, in2.y), frame = 1. - smoothstep(.8, .84 + soft, rim);
+      vec2 joint = vec2(abs(at.x), abs(abs(at.y) - 2.1)), gap = vec2(1. - smoothstep(.07, .10 + soft, joint.x), 1. - smoothstep(.035, .06 + soft, joint.y)) * (1. - frame);
+      float rub = exp(-min(min(joint.x, joint.y), max(0., rim - .8)) * 2.2), worn = smoothstep(.635, .70, grain * .62 + fine * .24 + rub * .15) * (1. - frame), bare = max(frame, worn);      // the paint comes off first at the edges
+      base = mix(base * .53, vec3(.20, .205, .215) * (.7 + .6 * grain) * mix(1., .6, worn), bare) * (1. - .9 * max(gap.x, .7 * gap.y)); rough = mix(.46, .42, bare); metal = .6 * bare;
+      n = bump(n, t, vec2(sign(at.x) * smoothstep(.30, .08, joint.x), sign(at.y) * sign(abs(at.y) - 2.1) * smoothstep(.16, .04, joint.y)) * (1. - frame) * .6);
+      float tube = abs(rim - .4); shine = c1 * K.y * (1. - smoothstep(.05, .07 + soft, tube)) + c1 * .05 * exp(-tube * 2.5);      // a thin red light around it says: closed
+    }
   } else if (kind == 2) {                          // energy column
     float v = at.y * .25 - time * 1.3, r = fract(v); float ring = smoothstep(.12, 0., abs(r - .5)); base = c1 * .3; rough = .2; metal = .5;
     shine = c1 * (.25 + .4 * noise(vec3(at.x * 1.5, at.y * .7 - time * 4., 1.))) + (c2 * 1.6 + c1) * ring * 1.5;
@@ -2690,7 +2698,7 @@ const LOOK = {
   trunk:   { color: BROWN,  base: 0.42, su: 1000, sv: 5, line: LIME, lum: 0.15 },
   core:    { color: CYAN,   base: 0.55, su: 1000, sv: 4, line: WHITE, lum: 0.4, pattern: 2 },      // pattern, shine and window are for REAL 3D
   hazard:  { color: YELLOW, base: 0.6,  stripes: BROWN, shine: 0.25 },
-  locked:  { color: RED,    base: 0.65, stripes: STEEL, shine: 1.1 },
+  locked:  { color: RED,    base: 0.65, stripes: STEEL, shine: 1.1, su: 8, sv: 7, wide: 1 },       // wide: 1 = a door, su and sv are half its size
   block:   { color: PURPLE, base: 0.42, su: 3, sv: 3, line: WHITE, lum: 0.2 },
 };
 
@@ -3869,7 +3877,7 @@ function drawStation() {
     const flicker = i => escape ? Math.max(0.05, Math.sin(clock * 7) * 0.5 + 0.35 + (Math.sin(clock * 31 + i * 7) > 0.6 ? 0.3 : 0)) : 1;
     const lit = part => escape ? lampsOf(part).map((l, i) => { const k = flicker(i), s = Math.max(...l.c); return { p: l.p, r: l.r, c: [s * 0.8 * k, s * 0.12 * k, s * 0.07 * k] }; }) : lampsOf(part);
     for (const part of near) { const l = lit(part); Real.walls(part.polys, l); Real.lamps(l); }
-    for (const d of DOORS) if (near.has(d.k) && d.shut()) Real.walls(d.polys, lampsOf(d.k));
+    for (const d of DOORS) if (near.has(d.k) && d.shut()) Real.walls(d.polys, lampsOf(ROOMS[d.room]));      // the lamps on the side you see
   } else {
   for (const part of near) for (const f of part.polys) drawPoly(f);
   for (const d of DOORS) if (near.has(d.k) && d.shut()) for (const f of d.polys) drawPoly(f);

@@ -871,7 +871,7 @@ function region() {              // jump: 0, and up to 1 at the moment of a jump
 /* The same scene for the REAL 3D look. */
 function drawWorldReal() {
   const fast = mode === "play" ? worldSpeed() / CFG.topSpeed : 0, turn = elapsed * 0.004, here = region(), jump = calmEyes ? here.jump * 0.3 : here.jump ** 2, [px, py, pz, big] = here.planet;
-  Real.view({ at: [cam.x - cam.shakeX, cam.y - cam.shakeY, cam.z], lens: zoom, rush: Math.max(0, fast - 0.45) * 0.7 + jump, place: { ...Real.SPACE, ...here, planet: [...normalize([px + Math.sign(px) * Math.sin(turn) * 0.4, py, pz]), big + 0.1 * Math.sin(turn * 0.7) ** 2], exposure: 1 + jump * 7 } });
+  Real.view({ at: [cam.x - cam.shakeX, cam.y - cam.shakeY, cam.z], lens: zoom, rush: Math.max(0, fast - 0.45) * 0.7 + jump, place: { ...Real.SPACE, ...here, planet: [...normalize([px + Math.sign(px) * Math.sin(turn) * 0.4, py, pz]), big + 0.1 * Math.sin(turn * 0.7) ** 2], exposure: 1 + jump * 7 }, focus: [ship.x, ship.y, 0] });
   drawRocks(mode === "play" ? worldSpeed() : mode === "over" ? 4 : 0);
   for (const s of stars) if (s.z > 2) Real.beam([s.x, s.y, s.z], [s.x, s.y, s.z + 0.15 + fast * 5 + jump * 26], 0.035, CYAN, 0.25 + 0.5 * fast + jump);
   for (const t of things) {
@@ -978,7 +978,7 @@ let idleSince = 0;               // when somebody last touched anything
 function drawStage(pick, x, size) {
   const spin = clock * 0.55, floor = -1.75;
   const about = menuPage === "highway" || pick.label.startsWith("HIGHWAY") ? 1 : pick.label.startsWith("STATION") || pick.label.startsWith("CHOOSE") ? 2 : pick.label.startsWith("TROPHIES") ? 5 : pick.label.startsWith("MODS") ? 3 : pick.label.startsWith("LOOK") ? 4 : 0;
-  Real.view({ at: [0, 0, cam.z], lens: zoom, place: { ...Real.SPACE, key: [1.55, 1.5, 1.5] } });
+  Real.view({ at: [0, 0, cam.z], lens: zoom, place: { ...Real.SPACE, key: [1.55, 1.5, 1.5] }, focus: [x, 0, 1.6] }); Real.studio([x, 0, 1.6]);
   Real.word("DONUT RUN", [0, 3.35, 3.2], touching ? 0.15 : 0.165, Real.INKS.HOTPINK, 0.05);
   Real.light([0, 2.2, -1.5], Real.INKS.HOTPINK, 9, 2.4); Real.light([x - 3, -1, -1], CYAN, 9, 2);
   if (about === 1 && Road.ready) Road.show([x, floor + 0.75 * size, 1.6], mul(rotX(-0.16), rotY(spin)), 0.86 * size);
@@ -1048,13 +1048,13 @@ function earn(id) {
   [784, 988, 1175, 1568].forEach((f, i) => tone(f, f, 0.16, "triangle", 0.5, i * 0.09));
 }
 function drawTrophies() {
-  if (real) { Real.view({ at: [0, 0, cam.z], lens: zoom }); trophyRing(0, 0.1, 1.9, 0.5); }
+  if (real) { Real.view({ at: [0, 0, cam.z], lens: zoom, focus: [0, 0, 1.8] }); Real.studio([0, 0, 1.8]); trophyRing(0, 0.1, 1.9, 0.5); }
   const y = Math.max(1, Math.floor((rows - TROPHIES.length - 8) / 2)); centered(y, `TROPHIES   ${earned.length} OF ${TROPHIES.length}`, YELLOW);
   panel(y + 2, [...TROPHIES.map(([id, name, how]) => [(earned.includes(id) ? "(@)  " : "( )  ") + name.padEnd(18) + how.padEnd(52), earned.includes(id) ? YELLOW : GREY, earned.includes(id) ? 5 : 4]), ["", WHITE], [earned.length < TROPHIES.length ? "Get them all for a very special vehicle in HIGHWAY" : "Look among the cars in HIGHWAY: the best one is yours now", WHITE], ["", WHITE], [Mods.fair() ? (touching ? "TAP" : "CLICK or ENTER") + "  back" : "YOUR MODS CHANGE THE RULES, SO TROPHIES ARE OFF", Mods.fair() ? GREEN : ORANGE]]);
 }
 /* One donut for every trophy: gold if you have it. */
 function trophyRing(x, y, wide, size) {
-  TROPHIES.forEach(([id], i) => { const a = i / TROPHIES.length * Math.PI * 2 + clock * 0.25, has = earned.includes(id); Real.mesh(GOLD_DONUT, [x + Math.cos(a) * wide * 1.35, y + Math.sin(a) * wide * 0.62, 1.8 + Math.sin(a) * 1.4], mul(rotX(clock * 0.7 + i), rotY(clock * 0.9 + i * 2)), 0.2 * size * 1.6, { color: has ? Real.INKS.HONEY : Real.INKS.COAL, glow: has ? 0.25 : 0 }); });
+  TROPHIES.forEach(([id], i) => { const a = i / TROPHIES.length * Math.PI * 2 + clock * 0.25, has = earned.includes(id); Real.mesh(GOLD_DONUT, [x + Math.cos(a) * wide * 1.35, y + Math.sin(a) * wide * 0.62, 1.8 + Math.sin(a) * 1.4], mul(rotX(clock * 0.7 + i), rotY(clock * 0.9 + i * 2)), 0.2 * size * 1.6, { color: has ? Real.INKS.HONEY : Real.INKS.CONCRETE, glow: has ? 0.25 : 0 }); });
 }
 const GOLD_DONUT = { build() { const w = Real.workshop(), A = 48, B = 18, at = (i, j) => { const a = i / A * Math.PI * 2, b = j / B * Math.PI * 2, k = 2.5 + 0.8 * Math.cos(b); return [k * Math.cos(a), k * Math.sin(a), 0.8 * Math.sin(b)]; }, no = (i, j) => { const a = i / A * Math.PI * 2, b = j / B * Math.PI * 2; return [Math.cos(b) * Math.cos(a), Math.cos(b) * Math.sin(a), Math.sin(b)]; }; for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) w.quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1), YELLOW, Real.FINISH.metal, [no(i, j), no(i + 1, j), no(i + 1, j + 1), no(i, j + 1)]); return w.out; } };
 
@@ -1077,7 +1077,7 @@ function menuItems() {
     go() { if (!eraseAsked) { eraseAsked = true; return; } eraseAsked = false; Station.start(true); Station.intro(); } });
   if (Road.ready) items.splice(1, 0, { label: "HIGHWAY", about: Road.best() ? "DELIVER DONUTS BY CAR, PAST GIANT BUGS - BEST " + Road.best() : "DELIVER DONUTS BY CAR, PAST GIANT BUGS",
     help: [["MOUSE  steer       LEFT CLICK  shoot       RIGHT CLICK  laser", WHITE], ["A / D  steer       W / S  faster, slower       SHIFT  boost", WHITE]], go() { openPage("highway"); } });
-  if (Real.ready) items.push({ label: "LOOK - " + LOOKS[look], about: ["REAL LIGHT, REFLECTIONS AND GLOW", "THE REAL PICTURE, MADE OF SYMBOLS", "SYMBOLS LIKE THE FIRST DONUT PROGRAM", "THE SAME WITHOUT COLOURS"][look],
+  if (Real.ready) items.push({ label: "LOOK - " + LOOKS[look], about: ["REAL LIGHT, SHADOWS AND REFLECTIONS", "THE REAL PICTURE, MADE OF SYMBOLS", "SYMBOLS LIKE THE FIRST DONUT PROGRAM", "THE SAME WITHOUT COLOURS"][look],
     help: [["Choose how the game is shown. Press again for the next look.", WHITE], ["You can also press C at any time, even while flying", GREY, 4]], go: nextLook });
   items.push({ label: `TROPHIES - ${earned.length} OF ${TROPHIES.length}`, about: "TWELVE GOALS ACROSS ALL MODES", help: [["Every golden donut above is one you have", WHITE], ["Choose this to see what they are for", GREY, 4]], go() { mode = "trophies"; } });
   const on = Mods.count();
@@ -1389,13 +1389,17 @@ function frame(now) {
    "a wasp is here", and the drawing functions send it either to the
    text screen or to this part.
 
-   One picture is made in five steps:
-     1. MIRROR   the world upside down, for the shiny floor or wet road
-     2. WORLD    walls, shapes, sky, then everything that glows
-     3. BLOOM    bright spots are blurred and added again, so they shine
-     4. FINISH   brightness and colours are fitted to the screen
-     5. TEXT     the shield bars and menus go on top, still as symbols
-   For the SHARP SYMBOLS look, step 4 turns the picture into symbols: each
+   One picture is made in seven steps:
+     0. SHADE    how far the sunlight gets, seen from the sun: what it does
+                 not reach lies in shadow
+     1. AROUND   a small picture in all six directions, so that a shiny car
+                 mirrors the lamps and signs that are really there
+     2. MIRROR   the world upside down, for the shiny floor or wet road
+     3. WORLD    walls, shapes, sky, then everything that glows
+     4. BLOOM    very bright spots are blurred and added again, so they shine
+     5. FINISH   brightness and colours are fitted to the screen, like film
+     6. TEXT     the shield bars and menus go on top, still as symbols
+   For the SHARP SYMBOLS look, step 5 turns the picture into symbols: each
    cell gets the symbol whose shape is most like that bit of the picture.
 
    It needs WebGL 2. Without it the game stays on the text screen.
@@ -1426,7 +1430,7 @@ const SEE_THROUGH = ["wing", "bubble", "shadow", "pad", "splat"];
 /* =====================================================================
    SHADERS: small programs that run on the graphics card
    ===================================================================== */
-const MOST_LIGHTS = 14;
+const MOST_LIGHTS = 14, SHADE = 2048;
 const NOISE = `
 uniform sampler2D noiseMap;
 float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
@@ -1485,36 +1489,72 @@ const LIGHTS = `
 #define MOST ${MOST_LIGHTS}
 uniform vec4 lightAt[MOST]; uniform vec3 lightColor[MOST]; uniform int lightCount;
 uniform vec3 eye, ambientUp, ambientDown, keyDir, keyColor, fogColor, headAt, headDir, headColor;
-uniform vec2 fog; uniform float outdoors; uniform vec4 cut;
-vec3 oneLight(vec3 L, vec3 color, vec3 N, vec3 V, vec3 soft, vec3 f0, float a2) {
+uniform vec2 fog; uniform float outdoors, aroundOn, shadeOn; uniform vec4 cut; uniform samplerCube aroundMap; uniform sampler2DShadow shadeMap; uniform mat4 shadeView; uniform vec3 aroundAt, hallAt, hallSize;
+/* Real light keeps to these rules, and the eye notices when a game does not:
+     1. nothing gives back more light than it gets: what is mirrored is missing from the rest
+     2. seen from above, water, paint and plastic mirror only 4 percent; at a flat angle much more
+     3. rough things mirror too, but blurred
+     4. a lamp gets much weaker with the distance */
+vec2 share(float rough, float nv) {                // rules 2 and 3 in one short formula (by Brian Karis): x = how much of its own mirror colour, y = what is added at a flat angle
+  vec4 r = rough * vec4(-1., -.0275, -.572, .022) + vec4(1., .0425, 1.04, -.04);
+  return max(vec2(0.), vec2(-1.04, 1.04) * (min(r.x * r.x, exp2(-9.28 * nv)) * r.x + r.y) + r.zw);
+}
+float spot(float nh, float nl, float nv, float a) { // the small bright picture of a lamp in a surface; a real lamp is not a point, so there is a limit
+  float a2 = a * a, q = nh * nh * (a2 - 1.) + 1.;
+  return min(5., a2 / (q * q) * .5 / (nl * (nv * (1. - a) + a) + nv * (nl * (1. - a) + a)));
+}
+vec3 oneLight(vec3 L, vec3 color, vec3 N, vec3 V, vec3 soft, vec3 f0, float a, float coat) {
   float nl = dot(N, L); if (nl <= 0.) return vec3(0.);
-  vec3 H = normalize(L + V); float nh = max(0., dot(N, H)), q = nh * nh * (a2 - 1.) + 1.;
-  float shine = min(14., a2 / (q * q) * .11);
-  return color * nl * (soft + (f0 + (1. - f0) * pow(1. - clamp(dot(H, V), 0., 1.), 5.)) * shine);
+  vec3 H = normalize(L + V); float nh = max(0., dot(N, H)), nv = max(.03, dot(N, V)), edge = pow(1. - clamp(dot(H, V), 0., 1.), 5.);
+  vec3 F = f0 + (1. - f0) * edge, c = soft * (1. - F) + F * spot(nh, nl, nv, a);
+  if (coat > .01) { float k = coat * (.04 + .96 * edge); c = c * (1. - k) + k * spot(nh, nl, nv, .025); }
+  return color * nl * c;
 }
-vec3 surroundings(vec3 d) {                        // what a shiny thing mirrors
-  if (outdoors > .5) return plainSky(d);
-  float strips = smoothstep(.55, .9, sin(d.x * 5. + d.z * 9.)) * smoothstep(.1, .8, d.y);
-  return mix(ambientDown, ambientUp, d.y * .5 + .5) * 1.2 + ambientUp * strips * 5.;
+vec3 surroundings(vec3 P, vec3 d, float rough) {   // what a shiny thing mirrors
+  if (aroundOn > .5) {
+    if (hallSize.x > 0.) {                         // in a hall the walls are near: look where this ray really hits them
+      vec3 t = (hallSize - (P - hallAt) * sign(d)) / (abs(d) + 1e-4); float hit = min(t.x, min(t.y, t.z)); if (hit > 0.) d = P + d * hit - aroundAt;
+    }
+    return textureLod(aroundMap, d, clamp(7.4 + 2. * log2(max(.05, rough)), 0., 6.)).rgb;
+  }
+  vec3 air = mix(ambientDown, ambientUp, d.y * .5 + .5);
+  return outdoors > .5 ? mix(plainSky(d), air, rough) : air * 1.3;
 }
-vec3 lightUp(vec3 P, vec3 N, vec3 V, vec3 base, float rough, float metal, float coat) {
+float corner(vec3 P, vec3 N) {                     // less light finds its way into the corners of a hall
+  if (hallSize.x <= 0.) return 1.;
+  vec3 gap = hallSize - abs(P - hallAt); if (min(gap.x, min(gap.y, gap.z)) < -.2) return 1.;
+  vec3 k = 1. - .55 * exp(-max(gap, 0.) * .3) * step(abs(N), vec3(.5)); return k.x * k.y * k.z;
+}
+/* Does the light get here? 1 = yes, 0 = something stands in between. Looks at nine places close to each other, so the edge is soft.
+   It asks for a place a little in front of the surface, or the surface would throw stripes of shadow on itself. */
+float reached(vec3 P, vec3 N) {
+  vec3 to = shadeOn > 1.5 ? vec3(0., 1., 0.) : keyDir, q = (shadeView * vec4(P + N * (.07 + .45 * (1. - abs(dot(N, to)))) + to * .06, 1.)).xyz; float rim = max(abs(q.x), abs(q.y)); if (rim > .99 || abs(q.z) > .99) return 1.;
+  if (shadeOn > 1.5 && hallSize.x > 0. && any(greaterThan(abs(P - hallAt), hallSize + .3))) return 1.;                    // the lamps of another hall
+  q = q * .5 + .5; float s = 0., wide2 = (shadeOn > 1.5 ? 5.5 : 1.1) / ${SHADE}.;                                         // many lamps make softer shadows than one sun
+  for (float x = -1.; x < 1.5; x++) for (float y = -1.; y < 1.5; y++) s += textureGrad(shadeMap, vec3(q.xy + (vec2(x, y) + vec2(y, -x) * .35) * wide2, q.z - .0006), vec2(0.), vec2(0.));      // (textureGrad, because on Windows texture() would run for every point, even where no light arrives)
+  return mix(s / 9., 1., smoothstep(.8, .98, rim));
+}
+/* base = its colour, coat = a clear layer on top (car paint, icing, a bug's shell), seen = what is mirrored at this place */
+vec3 lightUp(vec3 P, vec3 N, vec3 V, vec3 base, float rough, float metal, float coat, vec3 seen) {
   vec3 f0 = mix(vec3(.04), base, metal), soft = base * (1. - metal);
-  float a = max(.05, rough * rough), a2 = a * a;
-  vec3 sum = mix(ambientDown, ambientUp, N.y * .5 + .5) * (soft + f0 * .5);
-  sum += oneLight(keyDir, keyColor, N, V, soft, f0, a2);
+  float a = max(.03, rough * rough), nv = clamp(dot(N, V), 0., 1.); vec2 k = share(rough, nv); vec3 m = f0 * k.x + k.y;
+  vec3 sum = mix(ambientDown, ambientUp, N.y * .5 + .5) * soft * (1. - m) + seen * m;
+  if (coat > .01) { float k2 = coat * (.04 + .96 * pow(1. - nv, 5.)); sum = sum * (1. - k2) + surroundings(P, reflect(-V, N), .16) * k2; }
+  float free = 1.; if (shadeOn > 1.5 || shadeOn > .5 && dot(N, keyDir) > 0.) free = reached(P, N);
+  sum += oneLight(keyDir, keyColor * (shadeOn > 1.5 ? 1. : free), N, V, soft, f0, a, coat);
   for (int i = 0; i < lightCount; i++) {
     vec3 d = lightAt[i].xyz - P; float r2 = dot(d, d), far = lightAt[i].w * lightAt[i].w;
     if (r2 > far) continue;
-    float w = 1. - r2 / far; w *= w;
-    sum += oneLight(d * inversesqrt(r2 + .001), lightColor[i] * w / (1. + r2 * 14. / far), N, V, soft, f0, a2);
+    float w = 1. - r2 / far; w *= w; vec3 L = d * inversesqrt(r2 + .001);
+    if (lightAt[i].w < 0.) w *= smoothstep(-.02, .6, L.y) * (shadeOn > 1.5 ? .22 + .78 * free : 1.);          // a lamp under a ceiling or on a pole only shines down
+    sum += oneLight(L, lightColor[i] * w / (1. + r2 * 22. / far), N, V, soft, f0, a, coat);
   }
+  sum *= corner(P, N);
   if (headColor.r > 0.) {
     vec3 d = headAt - P; float r2 = dot(d, d); vec3 L = d * inversesqrt(r2 + .001);
     float cone = smoothstep(.80, .985, dot(-L, headDir));
-    sum += oneLight(L, headColor * cone * smoothstep(1., 9., r2) / (1. + r2 * .0011), N, V, soft, f0, a2);
+    sum += oneLight(L, headColor * cone * smoothstep(1., 9., r2) / (1. + r2 * .0028), N, V, soft, f0, a, coat);
   }
-  float edge = pow(1. - clamp(dot(N, V), 0., 1.), 5.);
-  sum += surroundings(reflect(-V, N)) * mix(f0 * (1. - rough) * (1. - rough), vec3(1.), edge * (1. - rough)) * max(metal, coat);
   return sum;
 }
 vec3 haze(vec3 c, vec3 P) {
@@ -1534,16 +1574,29 @@ void main() {
 }`;
 const WALL_FS = `
 in vec3 P, N, T; in vec2 at; flat in vec3 c1, c2; flat in vec4 K; flat in vec2 J;      // K: brightness, line brightness, panel size; J: pattern, line width
-uniform sampler2D mirrorMap, signMap; uniform vec4 mirrorPlane; uniform vec2 mirrorSize; uniform float wet, pulse;
+uniform sampler2D mirrorMap, signMap; uniform vec4 mirrorPlane; uniform vec2 mirrorSize, wide; uniform vec3 right, up; uniform float wet, pulse;
 out vec4 color;
 ${NOISE}${SKY}${LIGHTS}
 vec3 bump(vec3 n, vec3 t, vec2 slope) { return normalize(n - t * slope.x - cross(n, t) * slope.y); }
+/* What the floor mirrors: the upside-down picture of the world, blurred as a real floor does it. Things that touch the
+   floor stay sharp, far ones get soft (the picture's 4th number says how high above the floor a thing is), and all the
+   small bumps smear a lamp into a long stripe towards you. n = the floor with its bumps, N = the flat floor. */
+vec3 inFloor(vec3 N, vec3 n, vec3 V, float rough, float far) {
+  vec2 at2 = gl_FragCoord.xy / mirrorSize, tall = vec2(dot(N, right), dot(N, up)); tall /= max(.001, length(tall));
+  float nv = max(.05, dot(N, V)), away = max(0., textureLod(mirrorMap, at2, 3.).a) / nv, k = away / (away + far), size = 1.5 * rough * rough * k;
+  vec2 look = .5 / wide; vec3 to = normalize(V - N * dot(N, V)), d = n - N;
+  at2 += (tall * dot(d, to) + vec2(tall.y, -tall.x) * dot(d, cross(N, to)) * nv) * k * look;
+  float dots = mirrorSize.y * .5 * look.y, blur = log2(max(1., size * max(nv, .2) * dots * 2.));
+  vec3 sum = vec3(0.); float all = 0.;
+  for (float i = -4.; i < 4.5; i += ${touching ? "2." : "1."}) { float w = exp(-i * i * .14); sum += w * textureLod(mirrorMap, at2 + tall * look * size * i * .5, blur).rgb; all += w; }      // (a phone looks only five times)
+  return sum / all;
+}
 void main() {
   if (dot(P, cut.xyz) < cut.w) discard;
   vec3 to = eye - P, V = normalize(to), n = normalize(N), t = normalize(T);
   int kind = int(J.x + .5);
   if (dot(n, V) < 0.) { if (kind < 4 || kind == 5 || kind == 8) discard; n = -n; }
-  vec3 base = c1, shine = vec3(0.); float rough = .55, metal = 0., coat = .15, mirror = 0., line = 0.;
+  vec3 base = c1, shine = vec3(0.); float rough = .55, metal = 0., coat = 0., mirror = 0., line = 0.;
   float grain = texture(noiseMap, at * .043).x, fine = texture(noiseMap, at * .31).x;
 
   if (kind == 0) {                                 // station panels
@@ -1563,7 +1616,7 @@ void main() {
     } else if (h < .3 && soft < .4) {                                    // others have small plates and a light
       vec2 g2 = floor(q * vec2(5., 4.)), f2 = fract(q * vec2(5., 4.)); float h2 = hash(id * 7. + g2);
       if (h2 > .45) { vec2 e2 = min(f2, 1. - f2); float b2 = 1. - smoothstep(.02, .1, min(e2.x, e2.y)); base *= mix(.8 + .5 * h2, .4, b2); }
-      if (h2 > .93) shine += c2 * 2.6 * smoothstep(.16, .1, length((f2 - .5) * vec2(1., 1.2))) * (.6 + .4 * sin(time * 3. + h2 * 90.));
+      if (h2 > .93) shine += c2 * 1.6 * smoothstep(.16, .1, length((f2 - .5) * vec2(1., 1.2))) * (.6 + .4 * sin(time * 3. + h2 * 90.));
     }
     if (soft < .08) { vec2 r = abs(f - s * .5) - s * .5 + .55; float d = length(r); slope += (1. - smoothstep(.05, .13, d)) * r * 6.; }      // rivets
     if (K.y < 0.) {                                                       // cargo containers: ribbed sheet metal
@@ -1571,13 +1624,13 @@ void main() {
       base = mix(base, base * vec3(.5, .33, .25), smoothstep(.6, .8, texture(noiseMap, at * .013).y) * .6);
     }
     n = bump(n, t, slope);
-    shine += c2 * line * max(0., K.y) * (J.y > .3 ? 9. : 7.) * (.85 + .15 * sin(time * 1.7 + id.x + id.y * 2.));
-    if (N.y > .7) { mirror = .75; rough = .22 + .3 * grain; }
+    shine += c2 * line * max(0., K.y) * (J.y > .3 ? 5. : 2.4) * (.85 + .15 * sin(time * 1.7 + id.x + id.y * 2.));
+    if (N.y > .7) { mirror = 1.; rough = .24 + .10 * grain + .14 * h; }
     if (J.y < 0. ) {                                                      // big windows: look out into space
       vec2 in2 = smoothstep(.0, .02, q - .07) * smoothstep(.0, .02, .93 - q); float glass = in2.x * in2.y * step(.4, h);
       if (glass > .01) {
-        vec3 out3 = sky(-V) * 1.5 + ambientUp * .04; float edge2 = pow(1. - clamp(dot(n, V), 0., 1.), 4.);
-        color = vec4(mix(haze(lightUp(P, n, V, base, rough, metal, coat) + shine, P), out3 + surroundings(reflect(-V, N)) * edge2 * .5, glass), 1.); return;
+        float edge2 = .04 + .96 * pow(1. - clamp(dot(N, V), 0., 1.), 5.); vec3 R = reflect(-V, N), out3 = sky(-V) * (1. - edge2) + surroundings(P, R, .1) * edge2;
+        color = vec4(mix(haze(lightUp(P, n, V, base, rough, metal, coat, surroundings(P, reflect(-V, n), rough)) + shine, P), out3, glass), dot(P, cut.xyz) - cut.w); return;
       }
     }
   } else if (kind == 1) {                          // warning stripes
@@ -1585,59 +1638,59 @@ void main() {
     base = mix(c1, c2 * .5, on) * (.6 + .5 * grain); rough = .4; metal = .2; shine = c1 * (1. - on) * K.y;
   } else if (kind == 2) {                          // energy column
     float v = at.y * .25 - time * 1.3, r = fract(v); float ring = smoothstep(.12, 0., abs(r - .5)); base = c1 * .3; rough = .2; metal = .5;
-    shine = c1 * (.35 + .5 * noise(vec3(at.x * 1.5, at.y * .7 - time * 4., 1.))) + (c2 * 1.6 + c1) * ring * 2.6;
+    shine = c1 * (.25 + .4 * noise(vec3(at.x * 1.5, at.y * .7 - time * 4., 1.))) + (c2 * 1.6 + c1) * ring * 1.5;
   } else if (kind == 3) {                          // the road: K = half width, lanes; at = metres across, metres along
     float half_ = K.z, x = abs(at.x), soft = fwidth(at.x), softY = fwidth(at.y);
-    float patch_ = texture(noiseMap, at * vec2(.05, .011)).x;
-    base = c1 * (.5 + .55 * fine + .4 * patch_) * .55; rough = mix(.72 - .3 * patch_, .1 + .2 * smoothstep(.45, .7, patch_), wet); coat = .2 + wet * .3;
+    float patch_ = texture(noiseMap, at * vec2(.05, .011)).x, film = smoothstep(0., .6, wet), glassy = clamp(wet - 1., 0., 1.);       // wet: 0 = dry, 1 = after rain, 2 = polished stone
+    float pool = texture(noiseMap, at * vec2(.0061, .0019)).x * .64 + texture(noiseMap, at * vec2(.017, .0053) + .3).x * .28 + fine * .08; pool = smoothstep(.50, .74, pool) * smoothstep(.05, .5, wet) * (1. - glassy);
+    base = mix(c1 * .4 + vec3(.040, .038, .037), c1 * .62, film) * (.55 + .6 * fine + .4 * patch_) * (1. - .42 * film); rough = mix(mix(mix(.86, .33 - .05 * wet, film), .055, pool), .13, glassy);      // wet tar is darker; water stands in pools
     float lane = K.w, inside = step(x, half_ - 1.2);
     float dash = smoothstep(softY + .05, -softY, abs(fract(at.y / 10.) - .5) * 10. - 1.5);
     float mark = (1. - smoothstep(.09, .09 + soft * 1.5, abs(fract(at.x / lane + .5) - .5) * lane)) * dash * inside;
     float side = 1. - smoothstep(.12, .12 + soft * 1.5, abs(x - half_ + .75));
-    base = mix(base, vec3(.85), max(mark, side) * .8); shine += (mark * vec3(.35) + side * c2 * 2.4) * (.5 + .5 * K.x);
-    float rail = 1. - smoothstep(.06, .1 + soft, abs(x - half_ + .1)); shine += c2 * rail * 5. * K.y;
-    n = bump(n, t, (vec2(fine, texture(noiseMap, at * .31 + .37).x) - .5) * .22 * (1. - .7 * wet)); mirror = .22 + wet * .7;
+    base = mix(base, vec3(.72), max(mark, side) * .8); rough = mix(rough, .6, max(mark, side) * .7); shine += (mark * vec3(.05) + side * c2 * .8) * (.5 + .5 * K.x);
+    float rail = 1. - smoothstep(.06, .1 + soft, abs(x - half_ + .1)); shine += c2 * rail * 1.4 * K.y;
+    n = bump(n, t, (vec2(fine, texture(noiseMap, at * .31 + .37).x) - .5) * mix(mix(.17, .012, pool), .02, glassy)); mirror = smoothstep(.75, .5, rough);
   } else if (kind == 4) {                          // tall buildings with lit windows
     vec2 s = K.zw, g = at / s, id = floor(g), f = g - id; float h = hash(id + J.y * 91.), soft = max(fwidth(g.x), fwidth(g.y));
     vec2 in2 = smoothstep(.0, .06, f - vec2(.14, .22)) * smoothstep(.0, .06, vec2(.86, .8) - f); float w = in2.x * in2.y; w = mix(w, .36, smoothstep(.5, 1.6, soft));
     float on = step(K.x, h) * step(.12, hash(vec2(id.y, J.y * 7.)));
     float far = smoothstep(.5, 1.6, soft); on = mix(on, (1. - K.x) * .85, far);
-    base = c1 * (.4 + .3 * grain); rough = .5; metal = .3;
+    base = c1 * (.4 + .3 * grain); rough = .6;
     vec3 warm = mix(mix(vec3(1., .62, .28), vec3(.55, .8, 1.), step(.62, fract(h * 17.))), c2, step(.86, fract(h * 31.)));
-    shine = warm * w * on * (.35 + 1.3 * fract(h * 53.)) * 1.5; base = mix(base, vec3(.02, .03, .05), w * (1. - on)); if (w > .5) { rough = .12; coat = .6; }
-    float trim = smoothstep(.55, .75, fract(J.y * 13.)) ; shine += c2 * trim * K.y * (1. - smoothstep(.05, .12 + fwidth(at.x), abs(f.x * s.x - .15))) * step(.75, fract(id.x * .25 + .1)) * 3.;
+    float room = mix(.55 + .75 * f.y - .5 * smoothstep(.3, .1, abs(f.x - fract(h * 91.))) * step(.5, fract(h * 71.)), .8, far);          // a lamp under the ceiling, sometimes a curtain or somebody at the window
+    shine = warm * w * on * (.12 + .75 * fract(h * 53.) * fract(h * 53.)) * room; base = mix(base, vec3(.01, .012, .016), w); if (w > .5) rough = .09;
+    float trim = smoothstep(.55, .75, fract(J.y * 13.)) ; shine += c2 * trim * K.y * (1. - smoothstep(.05, .12 + fwidth(at.x), abs(f.x * s.x - .15))) * step(.75, fract(id.x * .25 + .1)) * 1.6;
   } else if (kind == 5) {                          // the ground beside the road
     float a = texture(noiseMap, at * .006).x, b = texture(noiseMap, at * .05).y, q = fine;
-    base = mix(c1, c1 * .45, smoothstep(.25, .75, a * .6 + b * .4)) * (.7 + .5 * q); rough = .85; coat = 0.;
+    base = mix(c1, c1 * .45, smoothstep(.25, .75, a * .6 + b * .4)) * (.7 + .5 * q); rough = .85;
     float steep = smoothstep(.55, .85, n.y); base = mix(mix(c1 * .28, vec3(.1), .3) * (.6 + b), base, steep);
     if (K.y > .01) {                               // glowing cracks, or a neon grid
-      if (J.y > .5) { vec2 e = abs(fract(at / 12.) - .5) * 12.; vec2 sf = fwidth(at) + .001; float gl2 = max(1. - smoothstep(.06, .1 + sf.x * 1.4, 6. - e.x), 1. - smoothstep(.06, .1 + sf.y * 1.4, 6. - e.y)); shine += c2 * gl2 * K.y * 1.6; }
-      else { float r = abs(noise(vec3(at * .11, 2.)) - .5) + abs(noise(vec3(at * .31, 9.)) - .5) * .35; float cr = smoothstep(.075, .0, r); shine += c2 * cr * K.y * (3.5 + 2. * sin(time * 1.3 + at.x * .1)); base *= 1. - .6 * smoothstep(.2, .05, r); }
+      if (J.y > .5) { vec2 e = abs(fract(at / 12.) - .5) * 12.; vec2 sf = fwidth(at) + .001; float gl2 = max(1. - smoothstep(.06, .1 + sf.x * 1.4, 6. - e.x), 1. - smoothstep(.06, .1 + sf.y * 1.4, 6. - e.y)); shine += c2 * gl2 * K.y * 1.1; }
+      else { float r = abs(noise(vec3(at * .11, 2.)) - .5) + abs(noise(vec3(at * .31, 9.)) - .5) * .35; float cr = smoothstep(.075, .0, r); shine += c2 * cr * K.y * (2.2 + 1.2 * sin(time * 1.3 + at.x * .1)); base *= 1. - .6 * smoothstep(.2, .05, r); }
     }
-    if (K.x > .5) { coat = .3; rough = .5; shine += vec3(.5, .7, 1.) * step(.9965, hash(floor(at * 9.))) * smoothstep(.12, .02, fwidth(at.x)) * .8; }      // snow glitters
+    if (K.x > .5) { rough = .6; shine += vec3(.5, .7, 1.) * step(.9965, hash(floor(at * 9.))) * smoothstep(.12, .02, fwidth(at.x)) * .8; }      // snow glitters
     n = bump(n, t, (vec2(b, q) - .5) * .5);
   } else if (kind == 6) {                          // signs and billboards
-    vec4 s = texture(signMap, at); base = s.rgb * .3; shine = pow(s.rgb, vec3(2.2)) * K.x * 3.; rough = .4;
+    vec4 s = texture(signMap, at); base = s.rgb * .05; shine = pow(s.rgb, vec3(2.2)) * K.x * 1.7; rough = .15;
   } else if (kind == 7) {                          // plain things: posts, trees, rocks. K.y = how much they shine by themselves
-    base = c1 * (.75 + .4 * grain); rough = K.x; metal = K.z; shine = c1 * K.y * mix(1., .55 + .45 * sin(time * 6. + at.x), J.y);
+    base = c1 * (.75 + .4 * grain); rough = K.x; metal = K.z; shine = c1 * K.y * .62 * mix(1., .55 + .45 * sin(time * 6. + at.x), J.y);
   } else if (kind == 8) {                          // honeycomb of the hive
     vec2 q = at / 3.4, r = vec2(1., 1.7320508), h1 = mod(q, r) - r * .5, h2 = mod(q - r * .5, r) - r * .5, g = dot(h1, h1) < dot(h2, h2) ? h1 : h2, id = q - g;
     vec2 ag = abs(g); float d = .5 - max(dot(ag, vec2(.5, .8660254)), ag.x), w = fwidth(q.x), h = hash(floor(id * 7.3)); float wall = 1. - smoothstep(.05, .1 + w, d);
-    base = mix(c2 * .25, c1 * .8, wall) * (.6 + .6 * grain); rough = .3; coat = .5; n = bump(n, t, normalize(g + .0001) * smoothstep(.16, .05, d) * .9);
-    shine = c2 * (1. - wall) * smoothstep(.55, .95, h) * (1.4 + sin(time * 1.5 + h * 40.)) * smoothstep(.0, .3, d) * K.y;
+    base = mix(c2 * .25, c1 * .8, wall) * (.6 + .6 * grain); rough = .45; coat = .6 * (1. - wall); n = bump(n, t, normalize(g + .0001) * smoothstep(.16, .05, d) * .9);
+    shine = c2 * (1. - wall) * smoothstep(.62, .97, h) * (.55 + .35 * sin(time * 1.5 + h * 40.)) * smoothstep(.0, .3, d) * K.y;
   } else {                                         // kind 9: a neon arch, chasing lights along it
-    float r = fract(at.y * .25 - time * 1.4); base = c1 * .2; shine = c1 * (1.2 + 5. * smoothstep(.5, 1., r));
+    float r = fract(at.y * .25 - time * 1.4); base = c1 * .2; shine = c1 * (.7 + 2.4 * smoothstep(.5, 1., r));
   }
 
   if (pulse > 0.) shine = vec3(1.5, .1, .05) * dot(shine, vec3(.4)) * pulse;            // alarm: every lamp turns red
-  vec3 lit = lightUp(P, n, V, base, rough, metal, coat);
-  if (mirror > 0. && abs(dot(P, mirrorPlane.xyz) - mirrorPlane.w) < (kind == 3 ? 3.5 : .08)) {
-    vec2 uv = gl_FragCoord.xy / mirrorSize + (n - normalize(N)).xz * .05;
-    float facing2 = pow(1. - clamp(dot(n, V), 0., 1.), 3.), far = length(to);
-    vec3 m = textureLod(mirrorMap, uv, 1. + rough * 4.5).rgb;
-    lit += m * mirror * (.14 + .86 * facing2) * (kind == 3 ? smoothstep(260., 60., far) : 1.);
+  vec3 seen = surroundings(P, reflect(-V, n), rough);
+  if (mirror > 0.) {
+    float off = abs(dot(P, mirrorPlane.xyz) - mirrorPlane.w), far = length(to); mirror *= kind == 3 ? smoothstep(3.5, .8, off) * smoothstep(260., 60., far) : step(off, .08);
+    if (mirror > .01) seen = mix(seen, inFloor(normalize(N), n, V, rough, far), mirror);
   }
-  color = vec4(haze(lit + shine, P), 1.);
+  color = vec4(haze(lightUp(P, n, V, base, rough, metal, coat, seen) + shine, P), dot(P, cut.xyz) - cut.w);
 }`;
 
 /* ---------- Shapes: ships, bugs, donuts, cars ---------- */
@@ -1657,43 +1710,43 @@ ${NOISE}${SKY}${LIGHTS}
 void main() {
   if (dot(P, cut.xyz) < cut.w) discard;
   vec3 V = normalize(eye - P), n = normalize(N); float nv = dot(n, V); if (nv < 0.) { n = -n; nv = -nv; } nv = min(nv, 1.);
-  int kind = int(finish + .5); vec3 base = c, shine = c * glow * 1.1; float rough = .6, metal = 0., coat = .1, a = alpha;
-  if (kind == 1) { rough = .28; coat = 1.; metal = .25; }
-  else if (kind == 2) { base = c * .5; rough = .05; coat = 1.; }
-  else if (kind == 3) { base = vec3(0.); shine = c * (3.2 + glow * 5.); }
-  else if (kind == 4) { rough = .35; metal = .85; coat = 1.; base = c * (.75 + .3 * noise(O * 6.)); }
+  int kind = int(finish + .5); vec3 base = c * .8, shine = c * glow * .9; float rough = .7, metal = 0., coat = 0., a = alpha;      // (nothing in the real world is brighter than fresh snow, and that gives back 80 to 90 percent)
+  if (kind == 1) { rough = .5; coat = 1.; }        // paint under a clear layer
+  else if (kind == 2) { base = c * .3; rough = .4; coat = 1.; }
+  else if (kind == 3) { base = vec3(0.); shine = c * (2. + glow * 3.); }
+  else if (kind == 4) { rough = .18 + .16 * noise(O * 9.); metal = 1.; base = c * (.65 + .25 * noise(O * 6.)); }
   else if (kind == 5) {                            // a bug's shell: glossy, with a coloured edge
-    float s = noise(O * 7.); base = c * (.6 + .5 * s); rough = .32 + .2 * s; coat = .7;
-    shine += mix(c, vec3(.2, .9, .8), .35) * pow(1. - nv, 3.) * .55;
+    float s = noise(O * 7.); base = c * (.45 + .4 * s); rough = .45 + .2 * s; coat = .8;
+    shine += mix(c, vec3(.2, .9, .8), .35) * pow(1. - nv, 3.) * .22;
   } else if (kind == 6) {                          // a donut: dough, icing with a wavy edge, sprinkles
     float R = 2.5, A = atan(O.y, O.x), B = atan(O.z, length(O.xy) - R);
     float wave = .1 + .13 * sin(A * 6.) + .07 * sin(A * 11. + 1.) + min(glow, .12) * 5., d = wave - sin(B), iced = smoothstep(-.02, .03, d);      // special donuts glow a little and have more icing
     vec3 dough = mix(vec3(.62, .30, .09), vec3(.86, .55, .24), smoothstep(-.5, .9, sin(B))) * (.75 + .5 * noise(O * 5.)); dough = mix(dough, vec3(.95, .74, .42), smoothstep(.16, .0, abs(sin(B) - .55)) * .7);
-    base = mix(dough, c, iced); rough = mix(.8, .2, iced); coat = iced;
+    base = mix(dough, c * .8, iced); rough = mix(.8, .5, iced); coat = iced * .9;
     vec2 q = vec2(A * 9.5493, B * 3.1831), id = floor(q); float h = hash(id + 5.);         // 60 columns, 20 rows
     vec2 f = (fract(q) - .5 - (vec2(hash(id + 9.), hash(id + 17.)) - .5) * .4) * vec2(.262, .236); float t = h * 40.;
     f = mat2(cos(t), sin(t), -sin(t), cos(t)) * f; float cap = length(vec2(f.x, max(0., abs(f.y) - .055)));
-    if (h > .38 && d > .1) { float s = smoothstep(.034, .026, cap), g = fract(h * 23.); vec3 candy = g < .25 ? vec3(1., .85, .1) : g < .5 ? vec3(.1, .75, 1.) : g < .75 ? vec3(1.) : vec3(.35, 1., .35); base = mix(base, candy, s); rough = mix(rough, .35, s); base *= 1. - .35 * smoothstep(.05, .034, cap) * (1. - s); }
-    shine = base * glow * 1.8; n = normalize(n + (dFdx(d) * 0. + smoothstep(.07, .0, abs(d)) * .35) * vec3(0., 0., 1.) * sign(-n.z));
-  } else if (kind == 7) { base = c * .5; rough = .06; coat = 1.; shine = c * (.35 + glow) + (c + .3) * pow(1. - nv, 2.) * 1.6; }
+    if (h > .38 && d > .1) { float s = smoothstep(.034, .026, cap), g = fract(h * 23.); vec3 candy = g < .25 ? vec3(1., .85, .1) : g < .5 ? vec3(.1, .75, 1.) : g < .75 ? vec3(1.) : vec3(.35, 1., .35); base = mix(base, candy * .8, s); rough = mix(rough, .45, s); base *= 1. - .35 * smoothstep(.05, .034, cap) * (1. - s); }
+    shine = base * glow * 1.6; n = normalize(n + (dFdx(d) * 0. + smoothstep(.07, .0, abs(d)) * .35) * vec3(0., 0., 1.) * sign(-n.z));
+  } else if (kind == 7) { base = c * .4; rough = .3; coat = 1.; shine = c * (.22 + glow * .8) + (c + .2) * pow(1. - nv, 2.) * .7; }
   else if (kind == 8) {                            // the red cubes: dark steel with burning edges
     vec3 q = abs(O); float big = max(q.x, max(q.y, q.z)), mid = q.x + q.y + q.z - big - min(q.x, min(q.y, q.z)); vec2 uv = q.x >= big - .001 ? O.yz : q.y >= big - .001 ? O.xz : O.xy;
     float edge = smoothstep(.86, .93, mid), x = abs(abs(uv.x) - abs(uv.y)), cross_ = smoothstep(.13, .08, x) * step(mid, .62);
-    base = vec3(.09, .09, .11) * (.7 + .6 * noise(O * 9.)); metal = .8; rough = .35; coat = 1.; shine = c * (edge * 4.5 + cross_ * 2.2 * (.6 + .4 * sin(time * 5.)));
+    base = vec3(.20, .20, .23) * (.7 + .6 * noise(O * 9.)); metal = 1.; rough = .4; shine = c * (edge * 2.6 + cross_ * 1.4 * (.6 + .4 * sin(time * 5.)));
   } else if (kind == 9) {                          // the force field
     float hex = smoothstep(.75, 1., abs(sin(O.x * 9.) * sin(O.y * 9. + time * 3.) + sin(O.z * 9.)) * .6);
-    color = vec4(c * (pow(1. - nv, 4.) * 1.5 + hex * .1 + .012) * alpha, 0.); return;
+    color = vec4(c * (pow(1. - nv, 4.) * 1.1 + hex * .05 + .008) * alpha, 0.); return;
   } else if (kind == 14) {                         // a cockroach: dark, wet-looking, with a warm edge
-    float s = noise(O * vec3(2.5, 2.5, 5.)); base = mix(vec3(.085, .022, .007), vec3(.24, .085, .022), smoothstep(.2, .9, c.g * 1.6)) * (.65 + .7 * s); rough = .16 + .16 * s; coat = 1.;
-    shine = vec3(.9, .28, .05) * pow(1. - nv, 3.) * .5 + vec3(.5, .15, .03) * glow * .8;
+    float s = noise(O * vec3(2.5, 2.5, 5.)); base = mix(vec3(.085, .022, .007), vec3(.24, .085, .022), smoothstep(.2, .9, c.g * 1.6)) * (.65 + .7 * s); rough = .4 + .2 * s; coat = 1.;
+    shine = vec3(.9, .28, .05) * pow(1. - nv, 3.) * .22 + vec3(.5, .15, .03) * glow * .8;
   } else if (kind == 11) { color = vec4(vec3(0.), smoothstep(1., .25, length(O.xz)) * alpha); return; }          // a shadow on the road
   else if (kind == 12) { float r = max(0., 1. - length(O.xz)); color = vec4(c * r * r * 1.8 * alpha, 0.); return; }     // light under the car
   else if (kind == 13) {                           // what is left of a bug
     float r = length(O.xz), w = atan(O.z, O.x), e = .55 + .22 * sin(w * 5. + c.r * 9.) + .16 * sin(w * 9. + 2.), s = smoothstep(e, e - .08, r);
-    if (s < .02) discard; base = c * .5; rough = .12; coat = 1.; shine = c * .25; a = s * .92; n = normalize(n + vec3(sin(O.x * 11.), 0., cos(O.z * 13.)) * .18);
-  } else if (kind == 10) { shine = c * .16 + vec3(.3, .7, 1.) * pow(1. - nv, 2.) * .5; rough = .2; coat = .8; a *= .5 + .3 * smoothstep(.45, .5, noise(O * 5.)); }
-  vec3 lit = lightUp(P, n, V, base, rough, metal, coat) + shine;
-  color = vec4(haze(lit, P) * a, a);
+    if (s < .02) discard; base = c * .5; rough = .4; coat = 1.; shine = c * .12; a = s * .92; n = normalize(n + vec3(sin(O.x * 11.), 0., cos(O.z * 13.)) * .18);
+  } else if (kind == 10) { shine = c * .08 + vec3(.3, .7, 1.) * pow(1. - nv, 2.) * .22; rough = .4; coat = .8; a *= .5 + .3 * smoothstep(.45, .5, noise(O * 5.)); }
+  vec3 lit = lightUp(P, n, V, base, rough, metal, coat, surroundings(P, reflect(-V, n), rough)) + shine;
+  color = vec4(haze(lit, P) * a, a < 1. ? a : dot(P, cut.xyz) - cut.w);
 }`;
 
 /* ---------- Legs, feelers, beams: rods between two points ---------- */
@@ -1713,10 +1766,15 @@ in vec3 P, N; flat in vec3 c; flat in vec2 K; in float side; out vec4 color;
 ${NOISE}${SKY}${LIGHTS}
 void main() {
   if (dot(P, cut.xyz) < cut.w) discard;
-  if (K.y > .5) { float s = 1. - abs(side), core = smoothstep(.55, .95, s); color = vec4((c * s * s * 2.2 + mix(c, vec3(1.), .8) * core * 3.) * K.x, 0.); return; }
+  if (K.y > .5) { float s = 1. - abs(side), core = smoothstep(.55, .95, s); color = vec4((c * s * s * 1.6 + mix(c, vec3(1.), .8) * core * 2.) * K.x, 0.); return; }
   vec3 V = normalize(eye - P), n = normalize(N); if (dot(n, V) < 0.) n = -n;
-  color = vec4(haze(lightUp(P, n, V, c * .8, .4, .1, .5) + c * max(0., K.x - .8) * .8, P), 1.);
+  color = vec4(haze(lightUp(P, n, V, c * .7, .5, 0., .4, surroundings(P, reflect(-V, n), .5)) + c * max(0., K.x - .8) * .7, P), dot(P, cut.xyz) - cut.w);
 }`;
+
+/* ---------- Shadows: only how far away everything is, so no colours ---------- */
+const FAR_WALL_VS = `layout(location=0) in vec3 p; uniform mat4 view; void main() { gl_Position = view * vec4(p, 1.); }`;
+const FAR_MESH_VS = `layout(location=0) in vec3 p; uniform mat4 view; uniform mat3 turn; uniform vec4 place; void main() { gl_Position = view * vec4(turn * (p * place.w) + place.xyz, 1.); }`;
+const FAR_FS = `void main() { }`;
 
 /* ---------- Glowing dots: shots, sparks, flames, symbols in the air ---------- */
 const DOT_VS = `
@@ -1727,8 +1785,8 @@ const DOT_FS = `
 in vec2 at; flat in vec3 c; flat in vec2 K; uniform sampler2D glyphMap; out vec4 color;
 void main() {
   float r = length(at); int kind = int(K.x + .5);
-  if (kind == 0) { float g = max(0., 1. - r); color = vec4(c * (g * g * .8 + smoothstep(.35, .1, r) * 1.6), 0.); }
-  else if (kind == 1) { float n = K.y - 32.; vec2 cell = vec2(mod(n, 16.), floor(n / 16.)); float g = texture(glyphMap, (cell + vec2(at.x, -at.y) * .5 + .5) / vec2(16., 6.)).r; color = vec4(c * g * 2.6, 0.); }
+  if (kind == 0) { float g = max(0., 1. - r); color = vec4(c * (g * g * .6 + smoothstep(.35, .1, r) * 1.2), 0.); }
+  else if (kind == 1) { float n = K.y - 32.; vec2 cell = vec2(mod(n, 16.), floor(n / 16.)); float g = texture(glyphMap, (cell + vec2(at.x, -at.y) * .5 + .5) / vec2(16., 6.)).r; color = vec4(c * g * 1.8, 0.); }
   else if (kind == 2) { float g = smoothstep(.16, 0., abs(r - .82)); color = vec4(c * g * g, 0.); }                    // a ring of pressure
   else if (kind == 3) { float g = smoothstep(1., .1, r); color = vec4(c * g * .5, g * K.y); }                           // smoke
   else { float g = max(0., 1. - r); color = vec4(c * pow(g, 1.5) * .5, 0.); }                                            // a wide soft glow
@@ -1738,10 +1796,10 @@ const FULL_VS = `out vec2 uv; void main() { uv = vec2(gl_VertexID == 1 ? 2. : 0.
 const SKY_FS = `
 in vec2 uv; uniform vec3 right, up, ahead; uniform vec2 wide; uniform float flip; out vec4 color;
 ${NOISE}${SKY}
-void main() { vec2 q = (uv * 2. - 1.) * wide; vec3 d = normalize(ahead + right * q.x + up * q.y); d.y *= flip; color = vec4(sky(d), 1.); }`;
+void main() { vec2 q = (uv * 2. - 1.) * wide; vec3 d = normalize(ahead + right * q.x + up * q.y); d.y *= flip; color = vec4(sky(d), 300.); }`;      // (300 = very high above the floor, see inFloor)
 const DOWN_FS = `
 in vec2 uv; uniform sampler2D from; uniform vec2 texel; uniform float first; out vec4 color;
-vec3 g(vec2 o) { vec3 c = texture(from, uv + o * texel).rgb; if (!(c.r + c.g + c.b < 1e6)) c = vec3(0.); if (first > .5) { c = min(c, vec3(24.)); float b = max(c.r, max(c.g, c.b)); c *= max(0., b - .75) / max(b, .001); } return c; }
+vec3 g(vec2 o) { vec3 c = texture(from, uv + o * texel).rgb; if (!(c.r + c.g + c.b < 1e6)) c = vec3(0.); if (first > .5) { c = min(c, vec3(24.)); float b = max(c.r, max(c.g, c.b)), k = max(0., b - .7); c *= k * k / (k + .6) / max(b, .001); } return c; }
 void main() { color = vec4(g(vec2(0.)) * .25 + (g(vec2(-1., -1.)) + g(vec2(1., -1.)) + g(vec2(-1., 1.)) + g(vec2(1., 1.))) * .125 + (g(vec2(-2., 0.)) + g(vec2(2., 0.)) + g(vec2(0., -2.)) + g(vec2(0., 2.))) * .0625, 1.); }`;
 const UP_FS = `
 in vec2 uv; uniform sampler2D from; uniform vec2 texel; uniform float power; out vec4 color;
@@ -1749,22 +1807,25 @@ vec3 g(float x, float y) { return texture(from, uv + vec2(x, y) * texel).rgb; }
 void main() { color = vec4((g(0., 0.) * 4. + (g(-1., 0.) + g(1., 0.) + g(0., -1.) + g(0., 1.)) * 2. + g(-1., -1.) + g(1., -1.) + g(-1., 1.) + g(1., 1.)) / 16. * power, 1.); }`;
 const TONE = `
 uniform sampler2D scene, bloom; uniform float exposure, rush, hurt, time, dim;
-vec3 film(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
+vec3 film(vec3 c) {                                // like cinema film (ACES, the formula by Stephen Hill): dark parts stay dark, and a very bright red or blue slowly turns white, as it does for a camera
+  c = mat3(.59719, .07600, .02840, .35458, .90834, .13383, .04823, .01566, .83777) * c;
+  c = (c * (c + .0245786) - .000090537) / (c * (.983729 * c + .4329510) + .238081);
+  return clamp(mat3(1.60475, -.10208, -.00327, -.53108, 1.10813, -.07276, -.07367, -.00605, 1.07602) * c, 0., 1.);
+}
 vec3 picture(vec2 uv) {
   vec2 m = uv - .5; float r = dot(m, m);
   vec3 c;
   if (rush > .01) { c = vec3(0.); for (float i = 0.; i < 7.; i++) c += texture(scene, uv - m * r * rush * .45 * i / 6.).rgb; c /= 7.; }
   else c = texture(scene, uv).rgb;
-  float s = r * (.0016 + rush * .0024); c.r = mix(c.r, texture(scene, uv + m * s).r, .8); c.b = mix(c.b, texture(scene, uv - m * s).b, .8);
   if (!(c.r + c.g + c.b < 1e6)) c = vec3(0.);      // one broken point must not spread
-  c = c + texture(bloom, uv).rgb * .085;
-  c *= exposure * (1. - r * .75) * dim;
+  c = c + texture(bloom, uv).rgb * .04;            // light that spreads in the lens and in the eye
+  c *= exposure * 1.3 * (1. - r * .75) * dim;
   c = mix(c, vec3(.9, .02, .02) * (.2 + dot(c, vec3(.4))), hurt * smoothstep(.05, .5, r));
   return pow(film(c), vec3(1. / 2.2));
 }`;
 const FINAL_FS = `
 in vec2 uv; out vec4 color; ${TONE}
-void main() { vec3 c = picture(uv); c += (fract(sin(dot(gl_FragCoord.xy + fract(time) * 61., vec2(12.9898, 78.233))) * 43758.5453) - .5) * .022; color = vec4(c, 1.); }`;
+void main() { vec3 c = picture(uv); c += (fract(sin(dot(gl_FragCoord.xy + fract(time) * 61., vec2(12.9898, 78.233))) * 43758.5453) - .5) * .014; color = vec4(c, 1.); }`;
 /* Picture -> symbols. Each cell looks at six parts of itself and takes the symbol with the nearest shape. */
 const SYMBOL_FS = `
 in vec2 uv; uniform sampler2D shapes; uniform vec2 grid; uniform float sharp, white; uniform float ramp[12]; out vec4 color; ${TONE}
@@ -1773,7 +1834,8 @@ void main() {
   for (int i = 0; i < 6; i++) {
     vec3 c = vec3(0.);
     for (int j = 0; j < 4; j++) { vec2 q = (vec2(i & 1, i >> 1) + vec2(j & 1, j >> 1) * .5 + .25) / vec2(2., 3.); c += picture(vec2(cell.x + q.x, cell.y + 1. - q.y) / grid); }
-    c *= .25; sum += c; l[i] = dot(c, vec3(.3, .55, .15)) * 1.25; most = max(most, l[i]);
+    c = pow(max(c * .25, 0.), vec3(.66)) * 1.1;    // symbols are thin and need more light than a real picture
+    sum += c; l[i] = dot(c, vec3(.3, .55, .15)) * 1.25; most = max(most, l[i]);
   }
   sum /= 6.; float top = max(sum.r, max(sum.g, sum.b)), lum = clamp(dot(sum, vec3(.3, .55, .15)) * 1.5, 0., 1.), code = 32.;
   float least = min(min(min(l[0], l[1]), min(l[2], l[3])), min(l[4], l[5]));
@@ -1812,8 +1874,8 @@ void main() {
 /* =====================================================================
    SETTING UP (again after the graphics card was reset)
    ===================================================================== */
-let P = {}, tex = {}, geo = {}, hdr, samples, target = null, wallCache, meshCache, quality = 1;
-const UNITS = { noiseMap: 2, mirrorMap: 3, signMap: 4, glyphMap: 5, scene: 6, bloom: 7, from: 6, shapes: 3, cells: 0, glyphs: 1 };
+let P = {}, tex = {}, geo = {}, hdr, samples, target = null, wallCache, meshCache, quality = 1, around = null, shade = null;
+const UNITS = { noiseMap: 2, mirrorMap: 3, signMap: 4, glyphMap: 5, scene: 6, bloom: 7, from: 6, shapes: 3, cells: 0, glyphs: 1, aroundMap: 8, shadeMap: 9 };
 
 /* smoothstep() also runs backwards in our shaders. Most graphics chips allow that, but nobody promises it. Ours always works. */
 const STEADY = `
@@ -1823,7 +1885,7 @@ vec2 steady(float a, float b, vec2 x) { return vec2(steady(a, b, x.x), steady(a,
 `;
 function program(vs, fs) {
   const make = (type, code) => {
-    const s = gl.createShader(type); gl.shaderSource(s, "#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D;\n" + STEADY + code); gl.compileShader(s); return s;
+    const s = gl.createShader(type); gl.shaderSource(s, "#version 300 es\nprecision highp float; precision highp int; precision highp sampler2D; precision highp samplerCube; precision highp sampler2DShadow;\n" + STEADY + code); gl.compileShader(s); return s;
   };
   const p = gl.createProgram(), a = make(gl.VERTEX_SHADER, vs), b = make(gl.FRAGMENT_SHADER, fs);
   gl.attachShader(p, a); gl.attachShader(p, b); gl.linkProgram(p);
@@ -1846,6 +1908,7 @@ function start() {
   const full = d => FULL_VS.replace("DEPTH", d);
   P = {
     wall: program(WALL_VS, WALL_FS), mesh: program(MESH_VS, MESH_FS), rod: program(ROD_VS, ROD_FS), dot: program(DOT_VS, DOT_FS), sky: program(full("1."), SKY_FS),
+    farWall: program(FAR_WALL_VS, FAR_FS), farMesh: program(FAR_MESH_VS, FAR_FS), farRod: program(ROD_VS, FAR_FS),
     down: program(full("0."), DOWN_FS), up: program(full("0."), UP_FS), final: program(full("0."), FINAL_FS), symbol: program(full("0."), SYMBOL_FS), text: program(full("0."), TEXT_FS),
   };
   const image = (unit, filter, wrap) => {
@@ -1867,6 +1930,8 @@ function start() {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sheet(1024, 1024, drawSigns)); gl.generateMipmap(gl.TEXTURE_2D);
   tex.black = image(6, gl.NEAREST, gl.CLAMP_TO_EDGE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
   tex.shapes = image(UNITS.shapes, gl.NEAREST, gl.CLAMP_TO_EDGE);
+  tex.noAround = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + UNITS.aroundMap); gl.bindTexture(gl.TEXTURE_CUBE_MAP, tex.noAround); for (let i = 0; i < 6; i++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4)); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  around = shade = null; tex.noShade = shadeTexture(1);
   gl.activeTexture(gl.TEXTURE0);
   // Shapes shared by all rods and dots
   const ring = [], sides = 9;
@@ -1885,6 +1950,12 @@ function instanced(corners, n, parts) {
   parts.forEach((k, i) => { gl.enableVertexAttribArray(i + 1); gl.vertexAttribPointer(i + 1, k, gl.FLOAT, false, each * 4, at * 4); gl.vertexAttribDivisor(i + 1, 1); at += k; });
   gl.bindVertexArray(null);
   return { vao, store, each, corners: corners.length / n };
+}
+
+function shadeTexture(size) {
+  const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + UNITS.shadeMap); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.DEPTH_COMPONENT24, size, size, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
+  for (const [k, v] of [[gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  return t;
 }
 
 /* ---------- Pictures the card draws into ---------- */
@@ -2094,7 +2165,13 @@ function wallNumbers(polys, out = []) {
   return out;
 }
 const WALL_PARTS = [3, 3, 3, 2, 4, 4];
-const wallsOnCard = polys => { let g = wallCache.get(polys); if (!g) { g = upload(wallNumbers(polys), WALL_PARTS); wallCache.set(polys, g); } return g; };
+const wallsOnCard = polys => { let g = wallCache.get(polys); if (!g) { g = chunk(wallNumbers(polys)); wallCache.set(polys, g); } return g; };
+/* Many walls at once. Its middle and size tell us quickly when it is too far away to matter. */
+function chunk(numbers) {
+  const low = [1e9, 1e9, 1e9], high = [-1e9, -1e9, -1e9], g = upload(numbers, WALL_PARTS);
+  for (let i = 0; i < numbers.length; i += 19) for (let k = 0; k < 3; k++) { const v = numbers[i + k]; if (v < low[k]) low[k] = v; if (v > high[k]) high[k] = v; }
+  g.mid = low.map((v, i) => (v + high[i]) / 2); g.reach = numbers.length ? Math.hypot(...low.map((v, i) => high[i] - v)) / 2 : 0; return g;
+}
 
 /* =====================================================================
    ONE PICTURE: the modes fill these lists, present() draws them
@@ -2109,7 +2186,7 @@ const SPACE = {
 };
 function clear() { for (const k in list) list[k].length = 0; hurtNow = 0; view({}); }
 /* Where the camera is, and what the place is like. m = the way it looks: its columns are right, up and ahead. */
-function view({ at = [0, 0, 0], m = [1, 0, 0, 0, 1, 0, 0, 0, 1], lens = 40, place = SPACE, rush = 0, near = 0.15, far = 4000, dim = 1 }) { see = { at, m, lens, place, rush: calmEyes ? 0 : rush, near, far, dim }; }
+function view({ at = [0, 0, 0], m = [1, 0, 0, 0, 1, 0, 0, 0, 1], lens = 40, place = SPACE, rush = 0, near = 0.15, far = 4000, dim = 1, focus = null }) { see = { at, m, lens, place, rush: calmEyes ? 0 : rush, near, far, dim, focus }; }      // focus: the car or ship, its paint shows what is around it
 const V3 = (m, i) => [m[i], m[3 + i], m[6 + i]];
 
 /* A word made of solid blocks, one shape per letter. */
@@ -2118,7 +2195,7 @@ function letter(ch, color) {
   const name = ch + color; if (letters[name]) return letters[name];
   return letters[name] = { build() { const w = workshop(); (FONT[ch] || FONT[" "]).forEach((line, r) => { for (let c = 0; c < 5; c++) if (line[c] === "#") { const x = c - 2, y = 2 - r; w.box(x, y, 0, 0.5, 0.5, 0.42, color, FINISH.gloss); w.box(x, y, -0.44, 0.36, 0.36, 0.04, color, FINISH.light); } }); return w.out; } };
 }
-function word(str, p, size, color, sway = 0) { [...str].forEach((ch, i) => { if (ch !== " ") mesh(letter(ch, color), [p[0] + (i - (str.length - 1) / 2) * 6 * size, p[1] + Math.sin(clock * 1.6 + i * 0.6) * sway, p[2]], mul(rotY(Math.sin(clock * 0.8 + i * 0.35) * 0.22), rotX(Math.sin(clock * 0.7) * 0.06)), size); }); }
+function word(str, p, size, color, sway = 0) { [...str].forEach((ch, i) => { if (ch !== " ") mesh(letter(ch, color), [p[0] + (i - (str.length - 1) / 2) * 6 * size, p[1] + Math.sin(clock * 1.6 + i * 0.6) * sway, p[2]], mul(rotY(Math.sin(clock * 0.8 + i * 0.35) * 0.22), rotX(Math.sin(clock * 0.7) * 0.06)), size, { glow: 0.3 }); }); }
 
 /* The same, turned like `m` says: for letters that stand somewhere in the world. */
 function wordAt(str, p, m, size, color) { [...str].forEach((ch, i) => { const x = (i - (str.length - 1) / 2) * 6 * size; if (ch !== " ") mesh(letter(ch, color), [p[0] + m[0] * x, p[1] + m[3] * x, p[2] + m[6] * x], m, size); }); }
@@ -2129,12 +2206,15 @@ function lamps(some) { list.lamps.push(...some); }
 function forget(old) { for (const cache of [wallCache, meshCache]) { const g = cache.get(old); if (g) { gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.b); cache.delete(old); } } }
 function walls(polys, own = null) { list.walls.push({ g: wallsOnCard(polys), own }); }
 function loose(polys) { wallNumbers(polys, list.loose); }
-function mesh(shape, p, m, scale = 1, { color = -1, glow = 0, fade = 0, alpha = 1 } = {}) {
+function mesh(shape, p, m, scale = 1, { color = -1, glow = 0, fade = 0, alpha = 1, unseen = false } = {}) {
   const x = p[0] - see.at[0], y = p[1] - see.at[1], z = p[2] - see.at[2], f = V3(see.m, 2), ahead = x * f[0] + y * f[1] + z * f[2];
   if (ahead < -14 * scale) return;
   const clearish = fade > 0 || alpha < 1 || SEE_THROUGH.includes(shape.finish);
-  (clearish ? list.clear : list.meshes).push({ g: meshOnCard(shape), p: [...p], m, scale, color, glow, alpha: alpha * (1 - fade), far: ahead });
+  (clearish ? list.clear : list.meshes).push({ g: meshOnCard(shape), p: [...p], m, scale, color, glow, alpha: alpha * (1 - fade), far: ahead, unseen });
 }
+/* The big soft lamps of a photo studio, for the menu. You do not see them, but paint, chrome and gold mirror them. */
+const STUDIO = { build() { const w = workshop(), c = INKS.SNOW, f = FINISH.light; w.quad([-6, 4.6, -1.6], [6, 4.6, -1.6], [6, 5.2, 0.6], [-6, 5.2, 0.6], c, f); w.quad([-8, -0.6, -6], [-3.4, -0.6, -8], [-3.4, 3.4, -8], [-8, 3.4, -6], c, f); w.quad([4.6, 0.4, -7], [7.4, 0.4, -5], [7.4, 2.6, -5], [4.6, 2.6, -7], c, f); return w.out; } };
+function studio(p) { mesh(STUDIO, p, [1, 0, 0, 0, 1, 0, 0, 0, 1], 1, { glow: 1, unseen: true }); }
 function rod(a, b, thick, color, bright = 0.75) { list.rods.push(a[0], a[1], a[2], thick, b[0], b[1], b[2], color, bright, 0, 0); }
 function beam(a, b, thick, color, power = 1) { list.beams.push(a[0], a[1], a[2], thick, b[0], b[1], b[2], color, power, 1, 0); }
 function dot(p, size, color, power = 1, kind = 0, extra = 0) { const c = typeof color === "number" ? paint(color) : color; list.dots.push(p[0], p[1], p[2], size, c[0] * power, c[1] * power, c[2] * power, 0, kind, extra); }
@@ -2165,7 +2245,7 @@ const LAMP = INKS.LAMP;
    DRAWING
    ===================================================================== */
 function matrix(mirror) {                          // world -> screen, mirrored for the shiny floor
-  const { at, m, lens, near, far } = see, sx = 2 * lens / (cols * CELL_SHAPE), sy = 2 * lens / rows, A = (far + near) / (far - near), B = -2 * far * near / (far - near);
+  const { at, m, lens, near, far, side } = see, sx = side ? 1 : 2 * lens / (cols * CELL_SHAPE), sy = side ? 1 : 2 * lens / rows, A = (far + near) / (far - near), B = -2 * far * near / (far - near);
   const line = (v, k) => [v[0] * k, v[1] * k, v[2] * k, -(v[0] * at[0] + v[1] * at[1] + v[2] * at[2]) * k], r = [line(V3(m, 0), sx), line(V3(m, 1), sy), null, line(V3(m, 2), 1)];
   r[2] = r[3].map(v => v * A); r[2][3] += B;
   if (mirror) { const [nx, ny, nz, d] = mirror, n = [nx, ny, nz]; for (const l of r) { const k = l[0] * nx + l[1] * ny + l[2] * nz; l[3] += 2 * d * k; for (let i = 0; i < 3; i++) l[i] -= 2 * k * n[i]; } }
@@ -2187,33 +2267,85 @@ const near2 = (a, b) => (a[0]-b[0]) ** 2 + (a[1]-b[1]) ** 2 + (a[2]-b[2]) ** 2;
 /* The lights that matter most at a point. `all`: also those that do not reach it, because the camera may see what they light. */
 function nearest(p, some, n, all) { const q = []; for (const l of some) { const d = near2(l.p, p) / (l.r * l.r); if (all || d < 1.2) q.push([d, l]); } return q.sort((a, b) => a[0] - b[0]).slice(0, n).map(x => x[1]); }
 
+function fillLoose() {                             // walls that move, for example the arms in the reactor hall
+  if (!geo.loose) geo.loose = upload(new Float32Array(19), WALL_PARTS);
+  gl.bindVertexArray(geo.loose.vao); gl.bindBuffer(gl.ARRAY_BUFFER, geo.loose.b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.loose), gl.DYNAMIC_DRAW);
+}
+/* The world as the sun sees it (at night: as the lamps above see it). A place in the world that the sun cannot see lies in shadow. */
+const cross3 = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]], dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+function castShadows() {
+  const pl = see.place, hall = pl.hall, sun = Math.max(...pl.key) > 0.3;
+  if (touching || quality < 0.75 || !see.focus || !(sun || hall || pl.down > 1)) { if (shade) shade.on = 0; return; }
+  if (!shade) { const t = shadeTexture(SHADE), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, t, 0); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); shade = { t, f, on: 0, bad: gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE }; }
+  if (shade.bad) return;
+  const d = sun ? normalize(pl.keyDir) : [0, 1, 0], r = normalize(cross3(Math.abs(d[1]) < 0.95 ? [0, 1, 0] : [0, 0, 1], d)), u = cross3(d, r), f = V3(see.m, 2);
+  const size = !sun && hall ? Math.max(hall.size[0], hall.size[2]) + 1 : 60, step = 2 * size / SHADE, mid = !sun && hall ? hall.at : see.focus.map((v, i) => v + f[i] * size * 0.6), snap = v => Math.round(v / step) * step;      // moves in whole points, or the edges would crawl
+  const a = snap(dot3(mid, r)), b = snap(dot3(mid, u)), top = sun ? dot3(mid, d) + 150 : hall ? hall.at[1] + hall.size[1] - 0.7 : see.focus[1] + pl.down, deep = sun ? 300 : 120;
+  shade.m = new Float32Array([r[0] / size, u[0] / size, -2 * d[0] / deep, 0, r[1] / size, u[1] / size, -2 * d[1] / deep, 0, r[2] / size, u[2] / size, -2 * d[2] / deep, 0, -a / size, -b / size, 2 * top / deep - 1, 1]); shade.on = sun ? 1 : 2;
+  const outside = (p, reach) => Math.abs(dot3(p, r) - a) > size + reach || Math.abs(dot3(p, u) - b) > size + reach;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, shade.f); gl.viewport(0, 0, SHADE, SHADE); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST); gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 3);
+  stamp++; shared = [["view", "m", shade.m]];
+  let q = use(P.farWall); for (const w of list.walls) if (!w.g.mid || !outside(w.g.mid, w.g.reach)) { gl.bindVertexArray(w.g.vao); gl.drawArrays(gl.TRIANGLES, 0, w.g.count); }
+  if (list.loose.length) { fillLoose(); gl.drawArrays(gl.TRIANGLES, 0, list.loose.length / 19); }
+  q = use(P.farMesh); for (const o of list.meshes) if (!o.unseen && !outside(o.p, 12 * o.scale)) { const m = o.m; gl.uniformMatrix3fv(q.turn, false, [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]); gl.uniform4f(q.place, o.p[0], o.p[1], o.p[2], o.scale); gl.bindVertexArray(o.g.vao); gl.drawArrays(gl.TRIANGLES, 0, o.g.count); }
+  if (list.rods.length) { use(P.farRod); gl.bindVertexArray(geo.rod.vao); gl.bindBuffer(gl.ARRAY_BUFFER, geo.rod.store); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.rods), gl.DYNAMIC_DRAW); gl.drawArraysInstanced(gl.TRIANGLES, 0, geo.rod.corners, list.rods.length / geo.rod.each); }
+  gl.disable(gl.POLYGON_OFFSET_FILL);
+}
+
+/* What is around the player: six small pictures, the sides of a cube. Every new picture on the screen renews two of them (one, if it has to go faster).
+   Slow computers and phones do without: there, shiny things only mirror the sky. */
+const SIDES = [[[0, 0, -1], [0, -1, 0], [1, 0, 0]], [[0, 0, 1], [0, -1, 0], [-1, 0, 0]], [[1, 0, 0], [0, 0, 1], [0, 1, 0]], [[1, 0, 0], [0, 0, -1], [0, -1, 0]], [[1, 0, 0], [0, -1, 0], [0, 0, 1]], [[-1, 0, 0], [0, -1, 0], [0, 0, -1]]].map(([r, u, f]) => [0, 1, 2].flatMap(i => [r[i], u[i], f[i]]));
+const AROUND = 128;
+function lookAround() {
+  if (touching || quality < 0.75 || !see.focus) { if (around) around.on = false; return; }
+  if (!around) {
+    const t = gl.createTexture(), type = hdr ? gl.HALF_FLOAT : gl.UNSIGNED_BYTE, depth = gl.createRenderbuffer(); gl.activeTexture(gl.TEXTURE0 + UNITS.aroundMap); gl.bindTexture(gl.TEXTURE_CUBE_MAP, t);
+    for (let i = 0; i < 6; i++) gl.texImage2D(gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, hdr ? gl.RGBA16F : gl.RGBA8, AROUND, AROUND, 0, gl.RGBA, type, null);
+    gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_CUBE_MAP, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, depth); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, AROUND, AROUND);
+    const f = SIDES.map((_, i) => { const x = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, x); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_CUBE_MAP_POSITIVE_X + i, t, 0); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, depth); return x; });
+    around = { t, f, next: 0, on: false, at: [1e9, 0, 0] };
+  }
+  const real2 = see, all = !around.on || near2(around.at, see.focus) > 900;                  // somewhere else at once: all six
+  const some = all ? 6 : quality === 1 ? 2 : 1;
+  for (let k = 0; k < some; k++) { const i = (around.next + k) % 6; see = { ...real2, at: real2.focus, m: SIDES[i], near: 1, far: Math.min(real2.far, 1200), side: true }; gl.bindFramebuffer(gl.FRAMEBUFFER, around.f[i]); gl.viewport(0, 0, AROUND, AROUND); drawWorld3D(null); }
+  see = real2; around.next = (around.next + some) % 6; around.at = [...see.focus]; around.on = true;
+  gl.activeTexture(gl.TEXTURE0 + UNITS.aroundMap); gl.bindTexture(gl.TEXTURE_CUBE_MAP, around.t); gl.generateMipmap(gl.TEXTURE_CUBE_MAP);
+}
+
 function drawWorld3D(mirror) {
   const pl = see.place, eyeAt = mirror ? see.at.map((v, i) => v - 2 * (mirror[0] * see.at[0] + mirror[1] * see.at[1] + mirror[2] * see.at[2] - mirror[3]) * mirror[i]) : see.at, r = V3(see.m, 0), up = V3(see.m, 1), f = V3(see.m, 2);
   const flip = v => { if (!mirror) return v; const k = 2 * (v[0] * mirror[0] + v[1] * mirror[1] + v[2] * mirror[2]); return v.map((x, i) => x - k * mirror[i]); };
-  const h = pl.head;
+  const h = pl.head, side = see.side, hall = pl.hall, seen = !side && around && around.on;
+  gl.activeTexture(gl.TEXTURE0 + UNITS.aroundMap); gl.bindTexture(gl.TEXTURE_CUBE_MAP, seen ? around.t : tex.noAround);
+  const shady = !side && !mirror && shade && shade.on ? shade.on : 0; gl.activeTexture(gl.TEXTURE0 + UNITS.shadeMap); gl.bindTexture(gl.TEXTURE_2D, shady ? shade.t : tex.noShade);
   stamp++;
   shared = [["view", "m", matrix(mirror)], ["eye", 3, eyeAt], ["paints", 3, paintTable], ["time", 0, clock % 3600], ["cut", 4, mirror || [0, 0, 0, -1]], ["outdoors", 0, pl.outdoors ? 1 : 0],
     ["ambientUp", 3, pl.ambientUp], ["ambientDown", 3, pl.ambientDown], ["keyDir", 3, pl.keyDir], ["keyColor", 3, pl.key], ["fog", 2, pl.fog], ["fogColor", 3, pl.fogColor],
     ["headAt", 3, h ? h.at : [0, 0, 0]], ["headDir", 3, h ? h.dir : [0, 0, 1]], ["headColor", 3, h ? h.color : [0, 0, 0]],
     ["skyTop", 3, pl.skyTop], ["skyMid", 3, pl.skyMid], ["skyLow", 3, pl.skyLow], ["skyMix", 4, pl.skyMix], ["sunDir", 3, pl.sunDir], ["sunColor", 3, pl.sunColor], ["sunSize", 0, pl.sunSize], ["planet", 4, pl.planet], ["planetColor", 3, pl.planetColor], ["planetSun", 3, normalize(pl.planetSun || [0.55, 0.35, -0.6])],
-    ["right", 3, flip(r)], ["up", 3, flip(up)], ["ahead", 3, flip(f)], ["wide", 2, [cols * CELL_SHAPE / 2 / see.lens, rows / 2 / see.lens]], ["flip", 0, 1],
-    ["wet", 0, pl.wet || 0], ["pulse", 0, pl.alarm || 0], ["mirrorPlane", 4, pl.mirror && !mirror ? pl.mirror : [0, 0, 0, 1e9]], ["mirrorSize", 2, [target.w, target.h]]];
+    ["right", 3, flip(r)], ["up", 3, flip(up)], ["ahead", 3, flip(f)], ["wide", 2, side ? [1, 1] : [cols * CELL_SHAPE / 2 / see.lens, rows / 2 / see.lens]], ["flip", 0, 1],
+    ["shadeOn", 0, shady], ...(shady ? [["shadeView", "m", shade.m]] : []), ["aroundOn", 0, seen ? 1 : 0], ["aroundAt", 3, seen ? around.at : eyeAt], ["hallAt", 3, hall ? hall.at : [0, 0, 0]], ["hallSize", 3, hall ? hall.size : [0, 0, 0]],
+    ["wet", 0, pl.wet || 0], ["pulse", 0, pl.alarm || 0], ["mirrorPlane", 4, pl.mirror && !mirror && !side ? pl.mirror : [0, 0, 0, 1e9]], ["mirrorSize", 2, [target.w, target.h]]];
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LEQUAL); gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.disable(gl.SCISSOR_TEST);
   gl.clearColor(...pl.fogColor, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
   const lit = touching ? 9 : MOST_LIGHTS, fixed = touching ? 5 : 8;                        // a phone gets fewer lights at once
+  // What lies completely outside the picture is not drawn: four slanted planes through the eye, one for each edge of the picture.
+  const F = flip(f), planes = [[flip(r), side ? 1 : cols * CELL_SHAPE / 2 / see.lens], [flip(up), side ? 1 : rows / 2 / see.lens]].flatMap(([d, k]) => [1, -1].map(s => { const n = F.map((v, i) => v * k + d[i] * s), l = Math.hypot(...n); return n.map(v => v / l); }));
+  const hidden = (p, reach) => { const d = [p[0] - eyeAt[0], p[1] - eyeAt[1], p[2] - eyeAt[2]]; return planes.some(n => n[0] * d[0] + n[1] * d[1] + n[2] * d[2] < -reach) || side && Math.hypot(...d) - reach > 420; };
   const moving = nearest(see.at, list.lights, lit, true), room = n => [...moving.slice(0, lit - n)];
 
   let u = use(P.wall);
-  for (const w of list.walls) { const own = w.own || nearest(see.at, list.lamps, 7, true); sendLights(u, [...own.slice(0, fixed), ...room(Math.min(fixed, own.length))]); gl.bindVertexArray(w.g.vao); gl.drawArrays(gl.TRIANGLES, 0, w.g.count); }
+  for (const w of list.walls) { if (w.g.mid && hidden(w.g.mid, w.g.reach)) continue; const own = w.own || nearest(see.at, list.lamps, 7, true); sendLights(u, [...own.slice(0, fixed), ...room(Math.min(fixed, own.length))]); gl.bindVertexArray(w.g.vao); gl.drawArrays(gl.TRIANGLES, 0, w.g.count); }
   if (list.loose.length) {
-    if (!geo.loose) geo.loose = upload(new Float32Array(19), WALL_PARTS);
-    gl.bindVertexArray(geo.loose.vao); gl.bindBuffer(gl.ARRAY_BUFFER, geo.loose.b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(list.loose), gl.DYNAMIC_DRAW);
-    const own = nearest(see.at, list.lamps, 7, true); sendLights(u, [...own, ...room(own.length)]); gl.drawArrays(gl.TRIANGLES, 0, list.loose.length / 19);
+    fillLoose(); const own = nearest(see.at, list.lamps, 7, true); sendLights(u, [...own, ...room(own.length)]); gl.drawArrays(gl.TRIANGLES, 0, list.loose.length / 19);
   }
   const meshes = some => {
     u = use(P.mesh);
     for (const q of some) {
-      const own = nearest(q.p, list.lamps, touching ? 3 : 5); sendLights(u, [...own, ...nearest(q.p, list.lights, lit - own.length)]);
+      if (q.unseen ? !side : side && (near2(q.p, see.at) < 12 || hidden(q.p, 14 * q.scale))) continue;                 // the player's own car is not around itself
+      if (!q.lit) { const own = nearest(q.p, list.lamps, touching ? 3 : 5); q.lit = [...own, ...nearest(q.p, list.lights, lit - own.length)]; } sendLights(u, q.lit);
       const m = q.m; gl.uniformMatrix3fv(u.turn, false, [m[0], m[3], m[6], m[1], m[4], m[7], m[2], m[5], m[8]]); gl.uniform4f(u.place, q.p[0], q.p[1], q.p[2], q.scale);
       gl.uniform1f(u.recolor, q.color); gl.uniform1f(u.glow, q.glow); gl.uniform1f(u.alpha, q.alpha); gl.bindVertexArray(q.g.vao); gl.drawArrays(gl.TRIANGLES, 0, q.g.count);
     }
@@ -2228,7 +2360,7 @@ function drawWorld3D(mirror) {
   many(geo.rod, P.rod, list.rods, some);
   if (pl.sky) { use(P.sky); gl.bindVertexArray(geo.none); gl.drawArrays(gl.TRIANGLES, 0, 3); }
   gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false);
-  if (list.clear.length) { list.clear.sort((a, b) => b.far - a.far); meshes(list.clear); }
+  if (list.clear.length && !side) { list.clear.sort((a, b) => b.far - a.far); meshes(list.clear); }
   many(geo.beam, P.rod, list.beams, some);
   many(geo.dot, P.dot, list.dots);
   gl.depthMask(true); gl.disable(gl.BLEND);
@@ -2239,19 +2371,20 @@ const fillFrame = () => { gl.bindVertexArray(geo.none); gl.drawArrays(gl.TRIANGL
 function draw(dt = 1 / 60) {
   if (quality < 0.6 && see.place.mirror) see.place = { ...see.place, mirror: null };       // too much for a slow card
   makeTarget(); drawBooms(dt);
-  const pl = see.place;
-  if (pl.mirror) {                                 // 1. mirror
+  const pl = see.place; castShadows();             // 0. shade
+  lookAround();                                    // 1. around
+  if (pl.mirror) {                                 // 2. mirror
     gl.bindFramebuffer(gl.FRAMEBUFFER, target.mirrorFrame); gl.viewport(0, 0, target.mw, target.mh); bindTo("mirrorMap", tex.black);
     drawWorld3D(pl.mirror);
     bindTo("mirrorMap", target.mirror); gl.generateMipmap(gl.TEXTURE_2D);
   }
   gl.bindFramebuffer(gl.FRAMEBUFFER, target.many || target.one); gl.viewport(0, 0, target.w, target.h); bindTo("mirrorMap", pl.mirror ? target.mirror : tex.black);
-  drawWorld3D(null);                               // 2. world
+  drawWorld3D(null);                               // 3. world
   if (target.many) {
     gl.bindFramebuffer(gl.READ_FRAMEBUFFER, target.many); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target.one); gl.blitFramebuffer(0, 0, target.w, target.h, 0, 0, target.w, target.h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
     if (!/iPhone|iPad|Macintosh/.test(navigator.userAgent)) gl.invalidateFramebuffer(gl.READ_FRAMEBUFFER, [gl.COLOR_ATTACHMENT0, gl.DEPTH_ATTACHMENT]);      // (some versions of Safari then show black)
   }
-  gl.disable(gl.DEPTH_TEST);                       // 3. bloom
+  gl.disable(gl.DEPTH_TEST);                       // 4. bloom
   let u = use(P.down), from = { t: target.scene, w: target.w, h: target.h };
   target.blur.forEach((b, i) => { gl.bindFramebuffer(gl.FRAMEBUFFER, b.f); gl.viewport(0, 0, b.w, b.h); bindTo("from", from.t); gl.uniform2f(u.texel, 1 / from.w, 1 / from.h); gl.uniform1f(u.first, i ? 0 : 1); fillFrame(); from = b; });
   u = use(P.up); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -2342,9 +2475,9 @@ function feelSpeed(dt) {
 
 start();
 return {
-  ready: true, word, wordAt, INKS, FINISH, SPACE, start, clear, view, walls, loose, mesh, rod, beam, dot, sign, light, lamps, boom, flame, present, startWipe, feelSpeed, workshop, paint, mixPaint, wallNumbers, upload, WALL_PARTS,
+  ready: true, word, wordAt, studio, INKS, FINISH, SPACE, start, clear, view, walls, loose, mesh, rod, beam, dot, sign, light, lamps, boom, flame, present, startWipe, feelSpeed, workshop, paint, mixPaint, wallNumbers, upload, WALL_PARTS,
   hurt(v) { hurtNow = v; }, calm() { booms = []; }, get wiping() { return !!wipe; }, drawWipe, rockShape, shipShape, cockpitShape, cabinShape, wheelShape,
-  forget, chunk(numbers) { return upload(numbers, WALL_PARTS); }, drop(g) { gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.b); }, chunkWalls(g, own) { list.walls.push({ g, own }); },
+  forget, chunk, drop(g) { gl.deleteVertexArray(g.vao); gl.deleteBuffer(g.b); }, chunkWalls(g, own) { list.walls.push({ g, own }); },
   get list() { return list; }, get quality() { return quality; }, get cardTime() { return speed.card; }, set quality(v) { quality = v; }, get target() { return target; }, programs: () => P, ready2: () => Object.values(P).forEach(ready),
 };
 })();
@@ -3703,8 +3836,8 @@ const anyColor = list => list[Math.floor(Math.random() * list.length)];
 function lampsOf(part) {                                   // part = a room or a corridor
   if (part.lampsFor === part.polys && part.lampsPaint === paintJobs) return part.lamps;     // (a mod may have changed the colours)
   const out = [], lamp = (p, r, color, power) => { const c = Real.paint(color), top = Math.max(...c); out.push({ p, r, c: c.map(v => (v / top * 0.5 + 0.5) * power) }); };
-  if (part.h) { const [hx, hy, hz] = part.h; for (const x of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) lamp([part.c[0] + x * hx, part.c[1] + hy * 0.72, part.c[2] + z * hz], Math.max(hx, hy, hz) * 1.8, part.lines, 6); }
-  else for (let i = 0, n = Math.ceil(gap(part.p, part.q) / 24); i < n; i++) lamp(add(add(part.p, sub(part.q, part.p), (i + 0.5) / n), [0, HALF_H * 0.62, 0]), 27, CYAN, 3.4);
+  if (part.h) { const [hx, hy, hz] = part.h; for (const x of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) lamp([part.c[0] + x * hx, part.c[1] + hy * 0.86, part.c[2] + z * hz], Math.max(hx, hy, hz) * -1.8, part.lines, 4.6); }
+  else for (let i = 0, n = Math.ceil(gap(part.p, part.q) / 24); i < n; i++) lamp(add(add(part.p, sub(part.q, part.p), (i + 0.5) / n), [0, HALF_H * 0.75, 0]), -27, CYAN, 3);      // (minus: a lamp under the ceiling only shines down)
   part.lampsFor = part.polys; part.lampsPaint = paintJobs; return part.lamps = out;
 }
 let air = null;
@@ -3715,13 +3848,14 @@ function realView() {
   const drift = (list, to) => list.forEach((v, i) => { list[i] += (to[i] - v) * 0.06; });       // slowly, so that nothing jumps at a door
   air.alarm = escape ? 0.15 + 0.85 * alarm : 0;
   if (escape) {                                          // alarm: red light everywhere, and the glow of the fire
-    const red = 0.25 + 0.75 * alarm; drift(air.ambientUp, [0.22 * red, 0.025, 0.02]); drift(air.ambientDown, [0.16 * red, 0.03, 0.01]); drift(air.fogColor, [0.05 * red, 0.008, 0.003]);
+    const red = 0.25 + 0.75 * alarm; drift(air.ambientUp, [0.34 * red, 0.045, 0.03]); drift(air.ambientDown, [0.28 * red, 0.05, 0.02]); drift(air.fogColor, [0.05 * red, 0.008, 0.003]);
     const at2 = Math.floor(escape.burn), p = at2 >= 0 ? escape.trail[Math.min(at2, escape.trail.length - 1)] : TOWER; Real.light(p, ORANGE, 75, 7 + 3 * Math.sin(clock * 23)); Real.light(add(player.p, [0, 3, 0]), RED, 22, 2.6 * alarm);
-  } else { drift(air.fogColor, tint.map((v, i) => v * 0.022 + (i ? 0 : alarm * 0.05))); drift(air.ambientUp, tint.map((v, i) => v * 0.085 + (i ? 0 : alarm * 0.1))); drift(air.ambientDown, tint.map(v => v * 0.05)); }
+  } else { drift(air.fogColor, tint.map((v, i) => v * 0.022 + (i ? 0 : alarm * 0.05))); drift(air.ambientUp, tint.map((v, i) => v * 0.07 + (i ? 0 : alarm * 0.08))); drift(air.ambientDown, tint.map(v => v * 0.065)); }
   if (w.room) air.mirror = [0, 1, 0, here.c[1] - here.h[1]];
   else { const along = unit(sub(here.q, here.p)), up = unit(add([0, 1, 0], along, -along[1])); air.mirror = [...up, dot(up, add(here.p, [0, -HALF_H, 0]))]; }
   air.head = { at: add(player.p, f, 1.4), dir: f, color: [2.6, 2.7, 3] };
-  Real.view({ at, m: eye.m, lens, place: air, rush: photo ? 0 : clamp((len(player.v) / S.topSpeed - 0.95) / Math.max(0.2, S.boostTimes - 0.95), 0, 1) * 0.8 });
+  air.hall = w.room ? { at: here.c, size: here.h } : null;       // so that the walls mirror what stands at the right place
+  Real.view({ at, m: eye.m, lens, place: air, rush: photo ? 0 : clamp((len(player.v) / S.topSpeed - 0.95) / Math.max(0.2, S.boostTimes - 0.95), 0, 1) * 0.8, focus: player.p });
   Real.hurt(photo ? 0 : Math.min(1, flashHit * 5));
 }
 
@@ -4401,11 +4535,11 @@ const LANES = [-6.75, -2.25, 2.25, 6.75];
 const GAP = 5, PART = 32, AHEAD = 1300;               // metres between road points, points in one part, how far the road is built ahead
 
 /* ---------- The five worlds. `place` is the light and the air, see REAL 3D ---------- */
-const NIGHT = { ...Real.SPACE, fog: [0.0021, 1.5], sunSize: 0, exposure: 1.1 };
+const NIGHT = { ...Real.SPACE, fog: [0.0021, 1.5], sunSize: 0, exposure: 1.1, down: 0 };      // down: how high the street lamps hang, if they are the only light
 const ZONES = [
   { name: "NEON CITY", neon: INK.HOTPINK, neon2: INK.ELECTRIC, tar: INK.ASPHALT, hills: 0.03, bends: 0.0042, air: "rain", fill: city, ground: [INK.NIGHT, INK.VIOLET, 0, 0.9, 10, 10, 5, 1],
-    place: { ...NIGHT, skyTop: [0.004, 0.004, 0.022], skyMid: [0.13, 0.035, 0.20], skyLow: [0.03, 0.01, 0.06], skyMix: [0.7, 0.5, 0, 0], sunDir: unit([0.25, 0.12, 1]), sunColor: [0.30, 0.10, 0.34], planet: [...unit([-0.42, 0.36, 0.85]), 0.075], planetColor: [0.75, 0.8, 1.0],
-      fogColor: [0.045, 0.016, 0.085], ambientUp: [0.075, 0.07, 0.15], ambientDown: [0.05, 0.025, 0.08], key: [0.14, 0.15, 0.28], keyDir: unit([-0.4, 0.7, 0.3]), wet: 1 } },
+    place: { ...NIGHT, skyTop: [0.008, 0.007, 0.034], skyMid: [0.15, 0.045, 0.22], skyLow: [0.04, 0.014, 0.075], skyMix: [0.7, 0.5, 0, 0], sunDir: unit([0.25, 0.12, 1]), sunColor: [0.30, 0.10, 0.34], planet: [...unit([-0.42, 0.36, 0.85]), 0.075], planetColor: [0.75, 0.8, 1.0],
+      fogColor: [0.055, 0.021, 0.10], ambientUp: [0.13, 0.11, 0.23], ambientDown: [0.08, 0.04, 0.12], key: [0.17, 0.18, 0.29], keyDir: unit([-0.4, 0.7, 0.3]), wet: 1, down: 6.5, exposure: 1.25 } },
   { name: "SUNSET DESERT", neon: INK.EMBER, neon2: INK.HONEY, tar: INK.COAL, hills: 0.075, bends: 0.0048, air: "dust", fill: desert, ground: [INK.SAND, INK.EMBER, 0, 0, 10, 10, 5, 0],
     place: { ...NIGHT, skyTop: [0.05, 0.035, 0.20], skyMid: [0.95, 0.30, 0.16], skyLow: [0.35, 0.10, 0.09], skyMix: [0.25, 0, 0, 1], sunDir: unit([0.05, 0.085, 1]), sunColor: [1.0, 0.46, 0.20], sunSize: 0.17, planet: [0, 1, 0, 0], planetColor: [0, 0, 0],
       fog: [0.0014, 1.5], fogColor: [0.62, 0.20, 0.13], ambientUp: [0.30, 0.20, 0.30], ambientDown: [0.22, 0.10, 0.07], key: [2.0, 1.0, 0.5], keyDir: unit([0.35, 0.42, 0.75]), wet: 0.05, exposure: 0.85 } },
@@ -4426,10 +4560,10 @@ ZONES.push(
       fog: [0.0016, 1.6], fogColor: [0.85, 0.52, 0.66], ambientUp: [0.42, 0.40, 0.52], ambientDown: [0.34, 0.22, 0.28], key: [1.7, 1.5, 1.3], keyDir: unit([-0.5, 0.75, 0.2]), wet: 0.25, exposure: 0.62 } },
   { name: "SPACE ROAD", neon: INK.ELECTRIC, neon2: INK.LILAC, tar: INK.NIGHT, hills: 0.09, bends: 0.0052, air: "", fill: space, ground: null,
     place: { ...NIGHT, skyMix: [1.6, 2.2, 0, 0], skyTop: [0.004, 0.004, 0.02], skyMid: [0.008, 0.01, 0.04], skyLow: [0.004, 0.003, 0.018], planet: [...unit([0.5, 0.2, 0.85]), 0.3], planetColor: [0.55, 0.26, 0.14], sunDir: unit([-0.7, 0.4, 0.6]), sunColor: [0.6, 0.6, 0.8],
-      fog: [0.0008, 2], fogColor: [0.006, 0.006, 0.02], ambientUp: [0.12, 0.12, 0.22], ambientDown: [0.08, 0.05, 0.14], key: [1.0, 0.95, 1.05], keyDir: unit([-0.7, 0.5, -0.2]), wet: 1 } },
+      fog: [0.0008, 2], fogColor: [0.006, 0.006, 0.02], ambientUp: [0.12, 0.12, 0.22], ambientDown: [0.08, 0.05, 0.14], key: [1.0, 0.95, 1.05], keyDir: unit([-0.7, 0.5, -0.2]), wet: 2 } },
   { name: "DEEP SEA", neon: INK.AQUA, neon2: INK.CORAL, tar: INK.COAL, hills: 0.05, bends: 0.0046, air: "bubbles", fill: sea, ground: [INK.SEABED, INK.AQUA, 0, 0, 10, 10, 5, 0],
     place: { ...NIGHT, skyTop: [0.03, 0.34, 0.44], skyMid: [0.006, 0.10, 0.17], skyLow: [0.002, 0.03, 0.06], skyMix: [0, 0, 0, 0], sunDir: unit([0.1, 0.9, 0.4]), sunColor: [0.10, 0.45, 0.50], planet: [0, 1, 0, 0], planetColor: [0, 0, 0],
-      fog: [0.0042, 1.25], fogColor: [0.005, 0.085, 0.14], ambientUp: [0.05, 0.24, 0.32], ambientDown: [0.02, 0.09, 0.14], key: [0.12, 0.42, 0.48], keyDir: unit([0.1, 0.95, 0.2]), wet: 0.6, exposure: 1.2 } },
+      fog: [0.0042, 1.25], fogColor: [0.005, 0.085, 0.14], ambientUp: [0.05, 0.24, 0.32], ambientDown: [0.02, 0.09, 0.14], key: [0.12, 0.42, 0.48], keyDir: unit([0.1, 0.95, 0.2]), wet: 0, exposure: 1.2 } },
   { name: "GLOW FOREST", neon: INK.MINT, neon2: INK.LILAC, tar: INK.COAL, hills: 0.07, bends: 0.0054, air: "fireflies", fill: forest, ground: [INK.MOSS, INK.MINT, 0, 0, 10, 10, 5, 0],
     place: { ...NIGHT, skyTop: [0.010, 0.006, 0.05], skyMid: [0.05, 0.05, 0.16], skyLow: [0.02, 0.03, 0.08], skyMix: [1.2, 0.8, 0.35, 0], sunDir: unit([0.4, 0.2, 1]), sunColor: [0.12, 0.12, 0.35], planet: [...unit([-0.35, 0.4, 0.85]), 0.12], planetColor: [0.8, 0.75, 1.0],
       fog: [0.0026, 1.4], fogColor: [0.022, 0.035, 0.09], ambientUp: [0.07, 0.10, 0.2], ambientDown: [0.04, 0.09, 0.09], key: [0.22, 0.24, 0.5], keyDir: unit([-0.35, 0.7, 0.4]), wet: 0.45, exposure: 1.2 } },
@@ -4641,7 +4775,7 @@ function city(out, lamp, from) {
     if (near < 20 && Math.random() < 0.42) board(out, add(at(s + w, side * (near - 4.7), 0), [0, 1, 0], rand(6.5, Math.max(7, Math.min(26, tall - 22)))), headingOf(q.f) + side * 0.9, 6.6, 3.3, Math.floor(rand(0, 7)), 1);
     s += w * 2 + rand(1, 6);
   }
-  streetLamps(out, lamp, from, 6);
+  streetLamps(out, lamp, from, 8);
   if (from % 320 === 0) stand(out, THINGS.pillar(), at(from + 40), headingOf(pointAt(from + 40).f));
   if (from % 1280 === 640) for (let i = 0; i < 11; i++) gate(out, from + 4 + i * 14, [INK.HOTPINK, INK.ELECTRIC, INK.VIOLET][i % 3]);      // a tunnel of light
   else if (from % 320 === 0) gate(out, from + 90, anyOf([INK.HOTPINK, INK.ELECTRIC, INK.VIOLET]));
@@ -4651,7 +4785,7 @@ function streetLamps(out, lamp, from, power) {
   for (let i = -1; i <= 4; i++) {
     const s = from + 20 + i * 40, side = ((from / 40 + i) % 2 + 2) % 2 ? -1 : 1, q = pointAt(s); if (s < firstPoint * GAP) continue;
     if (i >= 0 && i < 4) stand(out, THINGS.lamp(), at(s, side * (C.half + 0.4)), headingOf(q.f) + (side < 0 ? Math.PI : 0));
-    lamp(at(s, side * (C.half - 2.6), 8), 34, INK.LAMP, power);
+    lamp(at(s, side * (C.half - 2.6), 8), -34, INK.LAMP, power);                         // (minus: it only shines down)
   }
 }
 function gate(out, s, color) {                          // a glowing arch over the road
@@ -4770,8 +4904,10 @@ const keepGarage = () => { try { localStorage.setItem("donut-run-garage", JSON.s
 function nextCar() { const open = CARS.filter(owned); garage.car = CARS.indexOf(open[(open.indexOf(ride()) + 1) % open.length]); keepGarage(); }
 const OTHERS = [WHITE, BLUE, YELLOW, TEAL, GREY].map(c => ({ build: carShape(c, WHITE, false) }));
 const TRUCK = { build() {
-  const w = Real.workshop(); w.box(0, 2.35, -1.6, 1.35, 1.5, 4, WHITE, F.gloss); w.box(0, 1.5, 3.4, 1.25, 1.15, 0.95, ORANGE, F.gloss); w.box(0, 2.0, 4.3, 1.1, 0.5, 0.08, INK.GLASS, F.glass); w.box(0, 0.6, 0, 1.1, 0.25, 4.3, INK.COAL, F.metal);
-  w.box(0, 0.75, -5.65, 1.2, 0.07, 0.03, INK.TAIL, F.light); w.box(0, 3.9, -5.6, 1.2, 0.04, 0.05, INK.TAIL, F.light); for (const s of [-1, 1]) { w.box(s * 1.37, 2.3, -1.6, 0.02, 0.5, 3.4, INK.HOTPINK, F.gloss); for (const z of [-4.2, -3, 3]) w.rod([s * 0.8, 0.5, z], [s * 1.3, 0.5, z], 0.5, INK.BLACK, 0, 14); }
+  const w = Real.workshop(); w.box(0, 2.35, -1.6, 1.35, 1.5, 4, INK.STEM, F.gloss); w.box(0, 1.5, 3.4, 1.25, 1.15, 0.95, ORANGE, F.gloss); w.box(0, 2.0, 4.3, 1.1, 0.5, 0.08, INK.GLASS, F.glass); w.box(0, 0.6, 0, 1.1, 0.25, 4.3, INK.COAL, F.metal);
+  w.box(0, 0.75, -5.65, 1.2, 0.07, 0.03, INK.TAIL, F.light); w.box(0, 3.9, -5.6, 1.2, 0.04, 0.05, INK.TAIL, F.light); w.box(0, 2.35, -5.62, 0.02, 1.42, 0.02, INK.COAL); w.box(0, 0.95, -5.63, 1.36, 0.06, 0.03, INK.COAL, F.metal); w.box(0, 3.78, -5.63, 1.36, 0.06, 0.03, INK.COAL, F.metal);           // two doors in a frame, and the sign of the donut company
+  for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, b = (i + 1.1) / 16 * Math.PI * 2, P = t => [Math.cos(t) * 0.52, 2.72 + Math.sin(t) * 0.52, -5.62]; w.rod(P(a), P(b), 0.17, INK.HOTPINK, F.gloss, 6); }
+  for (const s of [-1, 1]) { w.box(s * 1.31, 2.36, -5.63, 0.05, 1.44, 0.03, INK.COAL, F.metal); w.rod([s * 0.2, 1.05, -5.67], [s * 0.2, 3.7, -5.67], 0.025, INK.CHROME, F.metal, 6); w.box(s * 0.2, 1.75, -5.68, 0.11, 0.03, 0.03, INK.CHROME, F.metal); for (let i = 0; i < 4; i++) w.box(s * (0.32 + i * 0.27), 1.15, -5.62, 0.12, 0.05, 0.02, i % 2 ? WHITE : INK.TAIL); w.box(s * 1.37, 2.3, -1.6, 0.02, 0.5, 3.4, INK.HOTPINK, F.gloss); for (const z of [-4.2, -3, 3]) w.rod([s * 0.8, 0.5, z], [s * 1.3, 0.5, z], 0.5, INK.BLACK, 0, 14); }
   return w.out;
 } };
 const PAD = { v: [-1, 0, -1, 1, 0, -1, 1, 0, 1, -1, 0, 1], n: null, f: [[0, 1, 2, WHITE], [0, 2, 3, WHITE]], finish: "shadow" }, SPLAT = { ...PAD, finish: "splat" }, UNDER = { ...PAD, finish: "pad" };
@@ -5372,8 +5508,8 @@ function drawCar() {
 function draw(dt) {
   clearScreen(); placeCamera(dt);
   const w = way(car.s), Z = ZONES[w.zone], place = w.fresh < 1 ? mixPlace(ZONES[w.old].place, Z.place, w.fresh) : { ...Z.place }, ground = at(car.s + 12);
-  place.mirror = [...w.u, dot(w.u, ground)]; place.head = { at: at(car.s + 2.6, car.x, car.h + 1), dir: unit(sub(at(car.s + 40, car.x, 0), at(car.s, car.x, 1.6))), color: Z.name === "SUNSET DESERT" ? [1.2, 1.1, 0.9] : [6, 5.7, 5] };
-  Real.view({ at: see3.at, m: see3.m, lens: see3.lens, place, rush: photo ? 0 : see3.fast * 0.75 + (car.boosting ? 0.2 : 0), far: 2600 }); Real.hurt(photo ? 0 : Math.min(1, flashHit * 5));
+  place.mirror = [...w.u, dot(w.u, ground)]; place.head = { at: at(car.s + 2.6, car.x, car.h + 1), dir: unit(sub(at(car.s + 40, car.x, 0), at(car.s, car.x, 1.6))), color: Z.name === "SUNSET DESERT" ? [0.8, 0.73, 0.6] : [2.4, 2.25, 1.9] };
+  Real.view({ at: see3.at, m: see3.m, lens: see3.lens, place, rush: photo ? 0 : see3.fast * 0.75 + (car.boosting ? 0.2 : 0), far: 2600, focus: at(car.s, car.x, car.h + 1.15) }); Real.hurt(photo ? 0 : Math.min(1, flashHit * 5));
   for (const p of parts) if ((p.n + 1) * PART * GAP > car.s - (w.loop || photo ? 400 : 30)) { Real.chunkWalls(p.g, p.lamps.slice(0, 7)); if (Math.abs((p.n + 0.5) * PART * GAP - car.s) < 330) Real.lamps(p.lamps); }
   for (const p of shops) if (p.g) { Real.chunkWalls(p.g, p.lamps); Real.mesh(DONUT, at(p.s + 14, C.half + 11, 10.5), mul(facing(w.f, w.u), rotY(clock * 0.8)), 1.7); if (p.s - car.s < 300) Real.light(at(p.s, 0, 8), INK.HOTPINK, 45, 5); }
   for (const p of shops) if (p.s - car.s < 60 && p.s + 170 > car.s) {       // the name of the next world, over the road

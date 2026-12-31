@@ -28,7 +28,7 @@ Pause a drive or a flight and press **H**: a photo camera circles your car or sh
 
 Press **C** at any time:
 
-1. **REAL 3D**: real light, reflections and glow
+1. **REAL 3D**: real light and shadows. Wet roads, car paint and chrome mirror what is really around them, and only as much as in real life
 2. **SHARP SYMBOLS**: the same picture, made of text symbols that follow the shapes
 3. **SYMBOLS**: the original look, inspired by the famous `donut.c`
 4. **WHITE SYMBOLS**: the same without colors
